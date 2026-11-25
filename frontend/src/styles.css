@@ -1,0 +1,290 @@
+:root {
+  --bg-page: #81cfbd;
+  --bg-card: #ededed;
+  --text-main: #272727;
+  --text-muted: #000000;
+  --primary: #229f8e;
+  --primary-hover: #18bca1;
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --secondary: #0068f0;
+  --secondary-hover: #2971c9;
+  --border: #cbd5e1;
+  --radius: 10px;
+  --shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--bg-page);
+  color: var(--text-main);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  line-height: 1.5;
+  padding: 2rem 1rem;
+}
+
+/* Contenedor principal */
+.app-container {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+h1 {
+  font-size: 2rem;
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 1.5rem;
+  color: var(--text-main);
+}
+
+h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 2rem 0 1rem;
+  color: var(--text-main);
+}
+
+/* Formulario de reserva */
+.formulario {
+  background-color: var(--bg-card);
+  padding: 1.75rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.formulario label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.formulario input,
+.modal-content input {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.95rem;
+  color: var(--text-main);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.formulario input:focus,
+.modal-content input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+/* Botones generales */
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0.6rem 1rem;
+  transition: background-color 0.2s, transform 0.1s;
+}
+
+button:active {
+  transform: scale(0.98);
+}
+
+.btn_reservar {
+  grid-column: 1 / -1;
+  background-color: var(--primary);
+  color: #ffffff;
+  padding: 0.75rem;
+  font-size: 1rem;
+  margin-top: 0.5rem;
+}
+
+.btn_reservar:hover {
+  background-color: var(--primary-hover);
+}
+
+/* Lista de turnos */
+.lista-turnos {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.turno-card {
+  background-color: var(--bg-card);
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  border-left: 4px solid var(--primary);
+}
+
+.turno-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.turno-nombre {
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.turno-detalle {
+  font-size: 0.875rem;
+  color: var(--text-muted);
+}
+
+.turno-acciones {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.btn-editar {
+  background-color: var(--secondary);
+  color: #ffffff;
+}
+
+.btn-editar:hover {
+  background-color: var(--secondary-hover);
+}
+
+.btn-eliminar {
+  background-color: var(--danger);
+  color: #ffffff;
+}
+
+.btn-eliminar:hover {
+  background-color: var(--danger-hover);
+}
+
+/* Modal de edición */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(2px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 1rem;
+  z-index: 1000;
+}
+
+.modal-content {
+  background-color: var(--bg-card);
+  padding: 1.75rem;
+  border-radius: var(--radius);
+  width: 100%;
+  max-width: 400px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
+}
+
+.modal-content h3 {
+  margin-bottom: 1.25rem;
+  font-size: 1.25rem;
+}
+
+.modal-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-bottom: 0.9rem;
+}
+
+.modal-campo label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.modal-botones {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+}
+
+.btn-guardar {
+  background-color: var(--primary);
+  color: #ffffff;
+}
+
+.btn-guardar:hover {
+  background-color: var(--primary-hover);
+}
+
+.btn-cancelar {
+  background-color: var(--secondary);
+  color: #ffffff;
+}
+
+.btn-cancelar:hover {
+  background-color: var(--secondary-hover);
+}
+
+/* Responsive para pantallas chicas */
+@media (max-width: 560px) {
+  .formulario {
+    grid-template-columns: 1fr;
+  }
+
+  .turno-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .turno-acciones {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/*Mensaje de error*/
+.mensaje-error {
+  margin-top: 0.85rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+.mensaje-fecha-pasada {
+  background-color: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+/*Mensaje de exito*/
+
+.mensaje-exito {
+  margin-top: 0.85rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background-color: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
