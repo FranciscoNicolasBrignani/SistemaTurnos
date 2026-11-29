@@ -577,3 +577,106 @@ button:active {
   color: #64748b;
   font-style: italic;
 }
+
+.seccion-profesionales {
+  margin: 1.5rem;
+  padding: 10px;
+  background-color: #e2e8f0;
+  border-radius: 10px;
+}
+
+.calendario-contenedor {
+  grid-column: 1 / -1;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 1rem;
+}
+
+.calendario-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.calendario-controles,
+.calendario-atajos {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.calendario-mes-label {
+  min-width: 130px;
+  text-align: center;
+}
+
+.calendario-grilla {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(36px, 1fr));
+  gap: 0.4rem;
+}
+
+.calendario-dia-encabezado {
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: #475569;
+  padding: 0.25rem 0;
+}
+
+.calendario-celda.dia-btn {
+  height: 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.calendario-celda.dia-btn:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.calendario-celda.dia-btn.seleccionado {
+  background: #2563eb;
+  border-color: #1d4ed8;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.prof-acciones-form {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.ayuda-disponibilidad {
+  display: block;
+  margin-top: 0.3rem;
+  color: #2563eb;
+  font-size: 0.82rem;
+}
+
+.btn-secundario {
+  background: #e2e8f0;
+  color: #1e293b;
+  border: none;
+  border-radius: 6px;
+  padding: 0.35rem 0.65rem;
+  cursor: pointer;
+}
+
+.barra-superior-prof {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 1rem;
+}

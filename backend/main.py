@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+import json
 import sqlite3
 from typing import List, Literal, Optional
 
@@ -39,6 +40,8 @@ AvisoTurno = Literal[
     "Reagendar",
 ]
 
+TurnoTrabajo = Literal["Mañana", "Tarde", "Ambos"]
+
 
 class TurnoCrear(BaseModel):
     nombre: str
@@ -74,6 +77,20 @@ class Turno(TurnoActualizar):
     id: int
 
 
+class ProfesionalBase(BaseModel):
+    nombre: str
+    especialidad: str = ""
+    telefono: str = ""
+    turno_trabajo: TurnoTrabajo = "Mañana"
+    hora_desde: str = "09:00"
+    hora_hasta: str = "13:00"
+    dias_trabajo: List[str] = Field(default_factory=list)  
+
+
+class Profesional(ProfesionalBase):
+    id: int
+
+
 def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -102,6 +119,21 @@ def init_db():
             """
         )
 
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS profesionales (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT NOT NULL UNIQUE,
+                especialidad TEXT NOT NULL DEFAULT '',
+                telefono TEXT NOT NULL DEFAULT '',
+                turno_trabajo TEXT NOT NULL DEFAULT 'Mañana',
+                hora_desde TEXT NOT NULL DEFAULT '09:00',
+                hora_hasta TEXT NOT NULL DEFAULT '13:00',
+                dias_trabajo TEXT NOT NULL DEFAULT '[]'
+            )
+            """
+        )
+
         columnas_existentes = {
             fila["name"] for fila in conn.execute("PRAGMA table_info(turnos)").fetchall()
         }
@@ -122,6 +154,16 @@ def init_db():
                 conn.execute(sql)
 
         conn.commit()
+
+
+def serializar_profesional(fila: sqlite3.Row) -> dict:
+    data = dict(fila)
+    try:
+        dias = json.loads(data.get("dias_trabajo") or "[]")
+        data["dias_trabajo"] = sorted(set(d for d in dias if isinstance(d, str)))
+    except json.JSONDecodeError:
+        data["dias_trabajo"] = []
+    return data
 
 
 @asynccontextmanager
@@ -175,10 +217,10 @@ def validar_reglas_turno(
         )
 
     minutos_desde_medianoche = inicio.hour * 60 + inicio.minute
-    manana_inicio = 9 * 60            # 09:00
-    manana_fin = 13 * 60              # 13:00
-    tarde_inicio = 13 * 60            # 13:00
-    tarde_fin = 19 * 60               # 19:00
+    manana_inicio = 9 * 60            
+    manana_fin = 13 * 60              
+    tarde_inicio = 13 * 60           
+    tarde_fin = 19 * 60               
 
     en_manana = manana_inicio <= minutos_desde_medianoche < manana_fin
     en_tarde = tarde_inicio <= minutos_desde_medianoche < tarde_fin
@@ -221,12 +263,133 @@ def validar_reglas_turno(
         ex_inicio, ex_fin = parsear_inicio_fin(
             fila["fecha"], fila["hora"], int(fila["duracion_minutos"] or 30)
         )
-        # Permite turnos consecutivos: ej. ex_fin == 11:15 e inicio == 11:15 no chocan
         if inicio < ex_fin and fin > ex_inicio:
             raise HTTPException(
                 status_code=409,
                 detail=f"El profesional ya tiene un turno asignado de {ex_inicio.strftime('%H:%M')} a {ex_fin.strftime('%H:%M')}.",
             )
+
+
+@app.get("/profesionales", response_model=List[Profesional])
+def listar_profesionales():
+    with get_db() as conn:
+        filas = conn.execute(
+            """
+            SELECT id, nombre, especialidad, telefono, turno_trabajo,
+                   hora_desde, hora_hasta, dias_trabajo
+            FROM profesionales
+            ORDER BY nombre ASC
+            """
+        ).fetchall()
+        return [serializar_profesional(fila) for fila in filas]
+
+
+@app.post("/profesionales", response_model=Profesional, status_code=201)
+def crear_profesional(prof: ProfesionalBase):
+    nombre_limpio = prof.nombre.strip()
+    if not nombre_limpio:
+        raise HTTPException(status_code=400, detail="El nombre del profesional es obligatorio.")
+
+    dias_limpios = sorted(set(d.strip() for d in prof.dias_trabajo if d.strip()))
+
+    with get_db() as conn:
+        existente = conn.execute(
+            "SELECT id FROM profesionales WHERE LOWER(TRIM(nombre)) = LOWER(?)",
+            (nombre_limpio,),
+        ).fetchone()
+        if existente:
+            raise HTTPException(
+                status_code=409,
+                detail="Ya existe un profesional registrado con ese nombre.",
+            )
+
+        cursor = conn.execute(
+            """
+            INSERT INTO profesionales (
+                nombre, especialidad, telefono, turno_trabajo,
+                hora_desde, hora_hasta, dias_trabajo
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                nombre_limpio,
+                prof.especialidad.strip(),
+                prof.telefono.strip(),
+                prof.turno_trabajo,
+                prof.hora_desde.strip(),
+                prof.hora_hasta.strip(),
+                json.dumps(dias_limpios),
+            ),
+        )
+        conn.commit()
+        nuevo_id = cursor.lastrowid
+        fila = conn.execute(
+            """
+            SELECT id, nombre, especialidad, telefono, turno_trabajo,
+                   hora_desde, hora_hasta, dias_trabajo
+            FROM profesionales
+            WHERE id = ?
+            """,
+            (nuevo_id,),
+        ).fetchone()
+        return serializar_profesional(fila)
+
+
+@app.put("/profesionales/{prof_id}", response_model=Profesional)
+def actualizar_profesional(prof_id: int, prof: ProfesionalBase):
+    nombre_limpio = prof.nombre.strip()
+    if not nombre_limpio:
+        raise HTTPException(status_code=400, detail="El nombre del profesional es obligatorio.")
+
+    dias_limpios = sorted(set(d.strip() for d in prof.dias_trabajo if d.strip()))
+
+    with get_db() as conn:
+        existente = conn.execute(
+            "SELECT id FROM profesionales WHERE id = ?", (prof_id,)
+        ).fetchone()
+        if not existente:
+            raise HTTPException(status_code=404, detail="Profesional no encontrado.")
+
+        conn.execute(
+            """
+            UPDATE profesionales
+            SET nombre = ?, especialidad = ?, telefono = ?, turno_trabajo = ?,
+                hora_desde = ?, hora_hasta = ?, dias_trabajo = ?
+            WHERE id = ?
+            """,
+            (
+                nombre_limpio,
+                prof.especialidad.strip(),
+                prof.telefono.strip(),
+                prof.turno_trabajo,
+                prof.hora_desde.strip(),
+                prof.hora_hasta.strip(),
+                json.dumps(dias_limpios),
+                prof_id,
+            ),
+        )
+        conn.commit()
+
+        fila = conn.execute(
+            """
+            SELECT id, nombre, especialidad, telefono, turno_trabajo,
+                   hora_desde, hora_hasta, dias_trabajo
+            FROM profesionales
+            WHERE id = ?
+            """,
+            (prof_id,),
+        ).fetchone()
+        return serializar_profesional(fila)
+
+
+@app.delete("/profesionales/{prof_id}")
+def eliminar_profesional(prof_id: int):
+    with get_db() as conn:
+        cursor = conn.execute("DELETE FROM profesionales WHERE id = ?", (prof_id,))
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Profesional no encontrado.")
+        return {"mensaje": "Profesional eliminado correctamente"}
 
 
 @app.get("/turnos", response_model=List[Turno])

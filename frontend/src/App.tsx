@@ -41,6 +41,25 @@ const AVISOS_TODOS = [
 
 const DURACIONES_MIN = [15, 20, 30, 45, 60, 75, 90, 120] as const;
 
+const TURNOS_TRABAJO = ['Mañana', 'Tarde', 'Ambos'] as const;
+
+const DIAS_SEMANA_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
+
+const MESES_ES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+] as const;
+
 // Grilla completa de horarios de la mañana (09:00 a 12:30)
 const SLOTS_MANANA = [
   '09:00',
@@ -73,6 +92,7 @@ type MedioPago = (typeof MEDIOS_PAGO)[number];
 type EstadoTurno = (typeof ESTADOS)[number];
 type AvisoAlta = (typeof AVISOS_ALTA)[number];
 type AvisoTurno = (typeof AVISOS_TODOS)[number];
+type TurnoTrabajo = (typeof TURNOS_TRABAJO)[number];
 
 interface Turno {
   id: number;
@@ -88,6 +108,17 @@ interface Turno {
   medio_pago: MedioPago;
   estado: EstadoTurno;
   aviso: AvisoTurno;
+}
+
+interface Profesional {
+  id: number;
+  nombre: string;
+  especialidad: string;
+  telefono: string;
+  turno_trabajo: TurnoTrabajo;
+  hora_desde: string;
+  hora_hasta: string;
+  dias_trabajo: string[];
 }
 
 type FilaFranja =
@@ -113,12 +144,15 @@ const slugClase = (texto: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
+const construirFechaISO = (anio: number, mes0: number, dia: number): string => {
+  const m = String(mes0 + 1).padStart(2, '0');
+  const d = String(dia).padStart(2, '0');
+  return `${anio}-${m}-${d}`;
+};
+
 const obtenerHoyISO = (): string => {
   const hoy = new Date();
-  const y = hoy.getFullYear();
-  const m = String(hoy.getMonth() + 1).padStart(2, '0');
-  const d = String(hoy.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return construirFechaISO(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
 };
 
 const horaAMinutos = (horaStr: string): number => {
@@ -155,10 +189,40 @@ const formatearMoneda = (monto: number): string => {
   }).format(Number.isFinite(monto) ? monto : 0);
 };
 
+const validarHorarioProfesional = (
+  turnoTrabajo: TurnoTrabajo,
+  horaDesde: string,
+  horaHasta: string
+): string | null => {
+  const desdeMin = horaAMinutos(horaDesde);
+  const hastaMin = horaAMinutos(horaHasta);
+
+  if (hastaMin <= desdeMin) {
+    return 'La hora de salida debe ser posterior a la hora de inicio.';
+  }
+
+  if (turnoTrabajo === 'Mañana') {
+    if (desdeMin < 9 * 60 || hastaMin > 13 * 60) {
+      return 'En el turno Mañana el horario de trabajo debe estar entre las 09:00 y las 13:00.';
+    }
+  } else if (turnoTrabajo === 'Tarde') {
+    if (desdeMin < 13 * 60 || hastaMin > 19 * 60) {
+      return 'En el turno Tarde el horario de trabajo debe estar entre las 13:00 y las 19:00.';
+    }
+  } else {
+    if (desdeMin < 9 * 60 || hastaMin > 19 * 60) {
+      return 'El horario general debe estar entre las 09:00 y las 19:00.';
+    }
+  }
+
+  return null;
+};
+
 const validarFechaYHora = (
   fechaStr: string,
   horaStr: string,
-  duracionMin: number
+  duracionMin: number,
+  profConfig?: Profesional
 ): string | null => {
   if (!fechaStr || !horaStr) {
     return 'Debes completar la fecha y el horario.';
@@ -195,11 +259,31 @@ const validarFechaYHora = (
     return 'En el turno tarde la consulta no puede extenderse más allá de las 19:00 (cierre).';
   }
 
+  if (profConfig) {
+    if (
+      profConfig.dias_trabajo.length > 0 &&
+      !profConfig.dias_trabajo.includes(fechaStr)
+    ) {
+      return `${profConfig.nombre} no tiene marcado el día ${formatearFecha(fechaStr)} en su calendario de trabajo.`;
+    }
+
+    const desdeProf = horaAMinutos(profConfig.hora_desde);
+    const hastaProf = horaAMinutos(profConfig.hora_hasta);
+    if (inicioMin < desdeProf || finMin > hastaProf) {
+      return `${profConfig.nombre} trabaja de ${profConfig.hora_desde} a ${profConfig.hora_hasta} hs (${profConfig.turno_trabajo}).`;
+    }
+  }
+
   return null;
 };
 
 function App() {
+  const hoyDate = useMemo(() => new Date(), []);
+
   const [turnos, setTurnos] = useState<Turno[]>([]);
+  const [profesionales, setProfesionales] = useState<Profesional[]>([]);
+
+  // Formulario de nuevo turno
   const [nombre, setNombre] = useState('');
   const [telefono, setTelefono] = useState('');
   const [profesional, setProfesional] = useState('');
@@ -213,6 +297,22 @@ function App() {
   const [fecha, setFecha] = useState<string>(obtenerHoyISO());
   const [hora, setHora] = useState<string>('09:00');
 
+  // Apartado de carga / edición de profesional (oculto por defecto)
+  const [mostrarFormProfesional, setMostrarFormProfesional] = useState(false);
+  const [profNombre, setProfNombre] = useState('');
+  const [profEspecialidad, setProfEspecialidad] = useState('');
+  const [profTelefono, setProfTelefono] = useState('');
+  const [profTurno, setProfTurno] = useState<TurnoTrabajo>('Mañana');
+  const [profHoraDesde, setProfHoraDesde] = useState('09:00');
+  const [profHoraHasta, setProfHoraHasta] = useState('13:00');
+  const [profDias, setProfDias] = useState<string[]>([obtenerHoyISO()]);
+  const [editandoProfId, setEditandoProfId] = useState<number | null>(null);
+  const [mesCalendario, setMesCalendario] = useState<{ anio: number; mes0: number }>({
+    anio: hoyDate.getFullYear(),
+    mes0: hoyDate.getMonth(),
+  });
+
+  // Filtros de agenda
   const [fechaTabla, setFechaTabla] = useState<string>(obtenerHoyISO());
   const [profesionalTabla, setProfesionalTabla] = useState<string>('TODOS');
   const [filtroMedioPago, setFiltroMedioPago] = useState<string>('TODOS');
@@ -234,8 +334,19 @@ function App() {
     }
   };
 
+  const obtenerProfesionales = async () => {
+    try {
+      const response = await fetch('http://127.0.0.1:8000/profesionales');
+      const data = await response.json();
+      setProfesionales(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error('Error con la carga de profesionales', error);
+    }
+  };
+
   useEffect(() => {
     obtenerTurnos();
+    obtenerProfesionales();
   }, []);
 
   useEffect(() => {
@@ -250,12 +361,211 @@ function App() {
 
   const profesionalesUnicos = useMemo(() => {
     const setProfs = new Set<string>();
+    profesionales.forEach((p) => {
+      if (p.nombre?.trim()) setProfs.add(p.nombre.trim());
+    });
     turnos.forEach((t) => {
       if (t.profesional?.trim()) setProfs.add(t.profesional.trim());
     });
     if (profesional.trim()) setProfs.add(profesional.trim());
-    return Array.from(setProfs);
-  }, [turnos, profesional]);
+    return Array.from(setProfs).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [profesionales, turnos, profesional]);
+
+  const profesionalSeleccionadoObj = useMemo(() => {
+    const limpio = profesional.trim().toLowerCase();
+    if (!limpio) return undefined;
+    return profesionales.find((p) => p.nombre.trim().toLowerCase() === limpio);
+  }, [profesionales, profesional]);
+
+  const manejarCambioTurnoTrabajo = (nuevoTurno: TurnoTrabajo) => {
+    setProfTurno(nuevoTurno);
+    if (nuevoTurno === 'Mañana') {
+      setProfHoraDesde('09:00');
+      setProfHoraHasta('13:00');
+    } else if (nuevoTurno === 'Tarde') {
+      setProfHoraDesde('13:00');
+      setProfHoraHasta('19:00');
+    } else {
+      setProfHoraDesde('09:00');
+      setProfHoraHasta('19:00');
+    }
+  };
+
+  const toggleDiaCalendario = (fechaISO: string) => {
+    setProfDias((prev) =>
+      prev.includes(fechaISO)
+        ? prev.filter((d) => d !== fechaISO)
+        : [...prev, fechaISO].sort()
+    );
+  };
+
+  const seleccionarHabilesDelMes = () => {
+    const { anio, mes0 } = mesCalendario;
+    const totalDias = new Date(anio, mes0 + 1, 0).getDate();
+    const habiles: string[] = [];
+
+    for (let dia = 1; dia <= totalDias; dia++) {
+      const d = new Date(anio, mes0, dia);
+      const diaSemana = d.getDay();
+      if (diaSemana >= 1 && diaSemana <= 5) {
+        habiles.push(construirFechaISO(anio, mes0, dia));
+      }
+    }
+
+    setProfDias((prev) => Array.from(new Set([...prev, ...habiles])).sort());
+  };
+
+  const limpiarDiasDelMes = () => {
+    const prefijoMes = `${mesCalendario.anio}-${String(mesCalendario.mes0 + 1).padStart(2, '0')}-`;
+    setProfDias((prev) => prev.filter((d) => !d.startsWith(prefijoMes)));
+  };
+
+  const cambiarMesCalendario = (delta: number) => {
+    setMesCalendario((prev) => {
+      const nuevaFecha = new Date(prev.anio, prev.mes0 + delta, 1);
+      return { anio: nuevaFecha.getFullYear(), mes0: nuevaFecha.getMonth() };
+    });
+  };
+
+  const limpiarFormularioProfesional = () => {
+    setEditandoProfId(null);
+    setProfNombre('');
+    setProfEspecialidad('');
+    setProfTelefono('');
+    setProfTurno('Mañana');
+    setProfHoraDesde('09:00');
+    setProfHoraHasta('13:00');
+    setProfDias([obtenerHoyISO()]);
+  };
+
+  const empezarEditarProfesional = (prof: Profesional) => {
+    setMensajeError(null);
+    setMensajeExito(null);
+    setMostrarFormProfesional(true);
+    setEditandoProfId(prof.id);
+    setProfNombre(prof.nombre);
+    setProfEspecialidad(prof.especialidad || '');
+    setProfTelefono(prof.telefono || '');
+    setProfTurno(prof.turno_trabajo || 'Mañana');
+    setProfHoraDesde(prof.hora_desde || '09:00');
+    setProfHoraHasta(prof.hora_hasta || '13:00');
+    setProfDias(prof.dias_trabajo || []);
+
+    if (prof.dias_trabajo && prof.dias_trabajo.length > 0) {
+      const [a, m] = prof.dias_trabajo[0].split('-').map(Number);
+      if (a && m) {
+        setMesCalendario({ anio: a, mes0: m - 1 });
+      }
+    }
+  };
+
+  const guardarProfesional = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMensajeError(null);
+    setMensajeExito(null);
+
+    if (!profNombre.trim()) {
+      setMensajeError('Debes ingresar el nombre del profesional.');
+      return;
+    }
+
+    const errorHorario = validarHorarioProfesional(
+      profTurno,
+      profHoraDesde,
+      profHoraHasta
+    );
+    if (errorHorario) {
+      setMensajeError(errorHorario);
+      return;
+    }
+
+    const payload = {
+      nombre: profNombre.trim(),
+      especialidad: profEspecialidad.trim(),
+      telefono: profTelefono.trim(),
+      turno_trabajo: profTurno,
+      hora_desde: profHoraDesde,
+      hora_hasta: profHoraHasta,
+      dias_trabajo: profDias,
+    };
+
+    const url = editandoProfId
+      ? `http://127.0.0.1:8000/profesionales/${editandoProfId}`
+      : 'http://127.0.0.1:8000/profesionales';
+    const method = editandoProfId ? 'PUT' : 'POST';
+
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (response.ok) {
+        const guardado: Profesional = await response.json();
+        setProfesional(guardado.nombre);
+        if (guardado.hora_desde) {
+          setHora(guardado.hora_desde);
+        }
+        setMensajeExito(
+          editandoProfId
+            ? 'Datos y disponibilidad del profesional actualizados.'
+            : 'Profesional guardado correctamente.'
+        );
+        limpiarFormularioProfesional();
+        setMostrarFormProfesional(false);
+        obtenerProfesionales();
+      } else {
+        const errData = await response.json().catch(() => null);
+        setMensajeError(errData?.detail || 'No se pudo guardar el profesional.');
+      }
+    } catch (error) {
+      console.error('Error al guardar profesional:', error);
+      setMensajeError('No se pudo conectar con el servidor.');
+    }
+  };
+
+  const eliminarProfesional = async (id: number) => {
+    setMensajeError(null);
+    setMensajeExito(null);
+    try {
+      const response = await fetch(`http://127.0.0.1:8000/profesionales/${id}`, {
+        method: 'DELETE',
+      });
+      if (response.ok) {
+        if (editandoProfId === id) {
+          limpiarFormularioProfesional();
+          setMostrarFormProfesional(false);
+        }
+        setMensajeExito('Profesional eliminado.');
+        obtenerProfesionales();
+      } else {
+        setMensajeError('No se pudo eliminar el profesional.');
+      }
+    } catch (error) {
+      console.error('Error al eliminar profesional:', error);
+      setMensajeError('No se pudo conectar con el servidor.');
+    }
+  };
+
+  const celdasCalendario = useMemo(() => {
+    const { anio, mes0 } = mesCalendario;
+    const primerDia = new Date(anio, mes0, 1);
+    const offsetInicio = (primerDia.getDay() + 6) % 7;
+    const totalDias = new Date(anio, mes0 + 1, 0).getDate();
+
+    const celdas: Array<{ dia: number | null; fechaISO: string | null }> = [];
+    for (let i = 0; i < offsetInicio; i++) {
+      celdas.push({ dia: null, fechaISO: null });
+    }
+    for (let d = 1; d <= totalDias; d++) {
+      celdas.push({
+        dia: d,
+        fechaISO: construirFechaISO(anio, mes0, d),
+      });
+    }
+    return celdas;
+  }, [mesCalendario]);
 
   const turnosDelDia = useMemo(() => {
     return turnos.filter((t) => {
@@ -321,10 +631,16 @@ function App() {
     setMensajeExito(null);
 
     const dur = Number(turnoEditando.duracion_minutos) || 30;
+    const profObj = profesionales.find(
+      (p) =>
+        p.nombre.trim().toLowerCase() ===
+        turnoEditando.profesional.trim().toLowerCase()
+    );
     const errorValidacion = validarFechaYHora(
       turnoEditando.fecha,
       turnoEditando.hora,
-      dur
+      dur,
+      profObj
     );
     if (errorValidacion) {
       setMensajeError(errorValidacion);
@@ -395,7 +711,12 @@ function App() {
     setMensajeExito(null);
 
     const dur = Number(duracionMinutos) || 30;
-    const errorValidacion = validarFechaYHora(fecha, hora, dur);
+    const errorValidacion = validarFechaYHora(
+      fecha,
+      hora,
+      dur,
+      profesionalSeleccionadoObj
+    );
     if (errorValidacion) {
       setMensajeError(errorValidacion);
       return;
@@ -427,7 +748,7 @@ function App() {
         setFechaTabla(fecha);
         setNombre('');
         setTelefono('');
-        setHora('09:00');
+        setHora(profesionalSeleccionadoObj?.hora_desde || '09:00');
         setDuracionMinutos(30);
         setPrestacion('');
         setValor('');
@@ -474,7 +795,6 @@ function App() {
       return inicio >= inicioFranjaMin && inicio < finFranjaMin;
     });
 
-    // Filas de turnos asignados
     for (const turno of turnosDeFranja) {
       const tInicio = horaAMinutos(turno.hora);
       const tFin = tInicio + (turno.duracion_minutos || 30);
@@ -486,7 +806,6 @@ function App() {
         turno,
       });
 
-      // Acceso directo para agendar ni bien termina el turno si no cae en múltiplo de 30
       if (tFin < finFranjaMin && tFin % 30 !== 0) {
         const horaSiguiente = minutosAHora(tFin);
         const ocupadoSiguiente = turnosOcupadosBase.some((t) => {
@@ -507,7 +826,6 @@ function App() {
       }
     }
 
-    // Slots disponibles de la grilla (sin generar filas extra cuando ya están cubiertos por un turno)
     for (const slot of slots) {
       const slotMin = horaAMinutos(slot);
       const slotFinMin = slotMin + 30;
@@ -544,13 +862,11 @@ function App() {
     });
   };
 
-  // Mañana: 09:00 a 13:00
   const filasManana = useMemo(
     () => construirFilasFranja(SLOTS_MANANA, 9 * 60, 13 * 60, 'manana'),
     [turnosDelDia, turnosOcupadosBase]
   );
 
-  // Tarde: 13:00 a 19:00 (cierre 19:00)
   const filasTarde = useMemo(
     () => construirFilasFranja(SLOTS_TARDE, 13 * 60, 19 * 60, 'tarde'),
     [turnosDelDia, turnosOcupadosBase]
@@ -690,6 +1006,203 @@ function App() {
 
   return (
     <div className="app-container">
+      {/* BARRA SUPERIOR COMPACTA PARA CARGAR UN NUEVO PROFESIONAL */}
+      <div className="barra-superior-prof">
+        <button
+          type="button"
+          className="btn_reservar"
+          onClick={() => {
+            setMensajeError(null);
+            if (mostrarFormProfesional) {
+              limpiarFormularioProfesional();
+              setMostrarFormProfesional(false);
+            } else {
+              setMostrarFormProfesional(true);
+            }
+          }}
+        >
+          {mostrarFormProfesional
+            ? 'Cerrar carga de profesional'
+            : '+ Cargar un nuevo profesional'}
+        </button>
+      </div>
+
+      {/* FORMULARIO DESPLEGABLE (SE OCULTA AL GUARDAR O CERRAR) */}
+      {mostrarFormProfesional && (
+        <section className="seccion-profesionales">
+          <div className="seccion-turnos-header">
+            <h2>
+              {editandoProfId
+                ? 'Editar profesional y disponibilidad'
+                : 'Cargar un nuevo profesional'}
+            </h2>
+          </div>
+
+          <form onSubmit={guardarProfesional} className="formulario prof-formulario">
+            <div className="campo">
+              <label htmlFor="profNombre">Nombre del profesional</label>
+              <input
+                id="profNombre"
+                type="text"
+                placeholder="Ej: Dra. Mariana López"
+                value={profNombre}
+                onChange={(e) => setProfNombre(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="campo">
+              <label htmlFor="profEspecialidad">Especialidad</label>
+              <input
+                id="profEspecialidad"
+                type="text"
+                placeholder="Ej: Ortodoncia, Clínica"
+                value={profEspecialidad}
+                onChange={(e) => setProfEspecialidad(e.target.value)}
+              />
+            </div>
+
+            <div className="campo">
+              <label htmlFor="profTelefono">Teléfono</label>
+              <input
+                id="profTelefono"
+                type="text"
+                placeholder="Ej: 223 456-7890"
+                value={profTelefono}
+                onChange={(e) => setProfTelefono(e.target.value)}
+              />
+            </div>
+
+            <div className="campo">
+              <label htmlFor="profTurno">Turno de trabajo</label>
+              <select
+                id="profTurno"
+                value={profTurno}
+                onChange={(e) =>
+                  manejarCambioTurnoTrabajo(e.target.value as TurnoTrabajo)
+                }
+              >
+                {TURNOS_TRABAJO.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="campo">
+              <label htmlFor="profHoraDesde">Horario desde</label>
+              <input
+                id="profHoraDesde"
+                type="time"
+                value={profHoraDesde}
+                onChange={(e) => setProfHoraDesde(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="campo">
+              <label htmlFor="profHoraHasta">Horario hasta</label>
+              <input
+                id="profHoraHasta"
+                type="time"
+                value={profHoraHasta}
+                onChange={(e) => setProfHoraHasta(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="calendario-contenedor">
+              <div className="calendario-top">
+                <span className="calendario-titulo">
+                  Días que trabaja ({profDias.length} día(s) seleccionado(s))
+                </span>
+                <div className="calendario-controles">
+                  <button
+                    type="button"
+                    className="btn-sm btn-secundario"
+                    onClick={() => cambiarMesCalendario(-1)}
+                  >
+                    ‹ Mes anterior
+                  </button>
+                  <strong className="calendario-mes-label">
+                    {MESES_ES[mesCalendario.mes0]} {mesCalendario.anio}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-sm btn-secundario"
+                    onClick={() => cambiarMesCalendario(1)}
+                  >
+                    Mes siguiente ›
+                  </button>
+                </div>
+                <div className="calendario-atajos">
+                  <button
+                    type="button"
+                    className="btn-sm btn-agendar-slot"
+                    onClick={seleccionarHabilesDelMes}
+                  >
+                    Marcar Lun–Vie del mes
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-sm btn-limpiar-filtros"
+                    onClick={limpiarDiasDelMes}
+                  >
+                    Limpiar mes
+                  </button>
+                </div>
+              </div>
+
+              <div className="calendario-grilla">
+                {DIAS_SEMANA_CORTOS.map((d) => (
+                  <div key={d} className="calendario-dia-encabezado">
+                    {d}
+                  </div>
+                ))}
+
+                {celdasCalendario.map((celda, idx) => {
+                  if (!celda.dia || !celda.fechaISO) {
+                    return <div key={`vacio-${idx}`} className="calendario-celda vacia" />;
+                  }
+
+                  const seleccionado = profDias.includes(celda.fechaISO);
+                  return (
+                    <button
+                      key={celda.fechaISO}
+                      type="button"
+                      className={`calendario-celda dia-btn ${
+                        seleccionado ? 'seleccionado' : ''
+                      }`}
+                      onClick={() => toggleDiaCalendario(celda.fechaISO!)}
+                    >
+                      {celda.dia}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="prof-acciones-form">
+              <button type="submit" className="btn_reservar">
+                {editandoProfId ? 'Actualizar Profesional' : 'Guardar Profesional'}
+              </button>
+              <button
+                type="button"
+                className="btn-cancelar"
+                onClick={() => {
+                  limpiarFormularioProfesional();
+                  setMostrarFormProfesional(false);
+                }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* AGENDAR TURNO */}
       <h1>Agendar un nuevo turno</h1>
 
       <form onSubmit={handleSubmit} className="formulario">
@@ -752,9 +1265,20 @@ function App() {
             id="profesional"
             type="text"
             list="lista-profesionales"
-            placeholder="Ej: Juan Paz"
+            placeholder="Seleccioná o escribí un profesional"
             value={profesional}
-            onChange={(e) => setProfesional(e.target.value)}
+            onChange={(e) => {
+              const valorProf = e.target.value;
+              setProfesional(valorProf);
+              const encontrado = profesionales.find(
+                (p) =>
+                  p.nombre.trim().toLowerCase() === valorProf.trim().toLowerCase()
+              );
+              if (encontrado?.hora_desde) {
+                setHora(encontrado.hora_desde);
+              }
+              if (mensajeError) setMensajeError(null);
+            }}
             required
           />
           <datalist id="lista-profesionales">
@@ -762,6 +1286,14 @@ function App() {
               <option key={prof} value={prof} />
             ))}
           </datalist>
+          {profesionalSeleccionadoObj && (
+            <small className="ayuda-disponibilidad">
+              Turno {profesionalSeleccionadoObj.turno_trabajo} (
+              {profesionalSeleccionadoObj.hora_desde} a{' '}
+              {profesionalSeleccionadoObj.hora_hasta} hs) ·{' '}
+              {profesionalSeleccionadoObj.dias_trabajo.length} día(s) cargados
+            </small>
+          )}
         </div>
 
         <div className="campo">
@@ -995,6 +1527,70 @@ function App() {
         'Turno Tarde',
         '13:00 a 18:30 (cierre a las 19:00)',
         filasTarde
+      )}
+
+      {profesionales.length > 0 && (
+        <section className="seccion-profesionales">
+          <div className="seccion-turnos-header">
+            <h2>Profesionales registrados</h2>
+            <span className="contador-turnos">
+              {profesionales.length} profesional(es)
+            </span>
+          </div>
+          <div className="tabla-wrapper">
+            <table className="tabla-turnos">
+              <thead>
+                <tr>
+                  <th>Profesional</th>
+                  <th>Especialidad</th>
+                  <th>Turno</th>
+                  <th>Horario</th>
+                  <th>Días asignados</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {profesionales.map((p) => (
+                  <tr key={p.id}>
+                    <td className="celda-paciente">{p.nombre}</td>
+                    <td>{p.especialidad || '-'}</td>
+                    <td>{p.turno_trabajo}</td>
+                    <td className="celda-horario">
+                      {p.hora_desde} - {p.hora_hasta} hs
+                    </td>
+                    <td>
+                      {p.dias_trabajo.length > 0 ? (
+                        <span className="duracion-tag">
+                          {p.dias_trabajo.length} día(s):{' '}
+                          {p.dias_trabajo.slice(0, 4).map(formatearFecha).join(', ')}
+                          {p.dias_trabajo.length > 4 ? '…' : ''}
+                        </span>
+                      ) : (
+                        <span className="celda-sin-asignar">Sin días marcados</span>
+                      )}
+                    </td>
+                    <td className="celda-acciones">
+                      <button
+                        type="button"
+                        className="btn-editar btn-sm"
+                        onClick={() => empezarEditarProfesional(p)}
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-eliminar btn-sm"
+                        onClick={() => eliminarProfesional(p.id)}
+                      >
+                        Eliminar
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {modalAbierto && turnoEditando && (
