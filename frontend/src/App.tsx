@@ -39,9 +39,9 @@ const AVISOS_TODOS = [
   'Reagendar',
 ] as const;
 
-const DURACIONES_MIN = [15, 30, 45, 60, 90, 120] as const;
+const DURACIONES_MIN = [15, 20, 30, 45, 60, 75, 90, 120] as const;
 
-// Slots de 30 min: Mañana 09:00 a 12:30 (fin máx 13:00 para 30 min)
+// Grilla completa de horarios de la mañana (09:00 a 12:30)
 const SLOTS_MANANA = [
   '09:00',
   '09:30',
@@ -53,7 +53,7 @@ const SLOTS_MANANA = [
   '12:30',
 ] as const;
 
-// Slots de 30 min: Tarde 13:00 a 18:30 (cierre a las 19:00)
+// Grilla completa de horarios de la tarde (13:00 a 18:30, cierre a las 19:00)
 const SLOTS_TARDE = [
   '13:00',
   '13:30',
@@ -89,6 +89,21 @@ interface Turno {
   estado: EstadoTurno;
   aviso: AvisoTurno;
 }
+
+type FilaFranja =
+  | {
+      tipo: 'turno';
+      key: string;
+      ordenMin: number;
+      turno: Turno;
+    }
+  | {
+      tipo: 'slot';
+      key: string;
+      ordenMin: number;
+      slot: string;
+      ocupadoReal: boolean;
+    };
 
 const slugClase = (texto: string): string =>
   texto
@@ -165,11 +180,11 @@ const validarFechaYHora = (
 
   const inicioMin = horas * 60 + minutos;
   const finMin = inicioMin + (duracionMin || 30);
-  const enManana = inicioMin >= 9 * 60 && inicioMin <= 12 * 60 + 30;
-  const enTarde = inicioMin >= 13 * 60 && inicioMin <= 18 * 60 + 30;
+  const enManana = inicioMin >= 9 * 60 && inicioMin < 13 * 60;
+  const enTarde = inicioMin >= 13 * 60 && inicioMin < 19 * 60;
 
   if (!enManana && !enTarde) {
-    return 'El turno debe iniciar entre las 09:00 y las 12:30 (mañana) o entre las 13:00 y las 18:30 (tarde).';
+    return 'El turno debe iniciar entre las 09:00 y las 13:00 (mañana) o entre las 13:00 y las 19:00 (tarde).';
   }
 
   if (enManana && finMin > 13 * 60) {
@@ -253,7 +268,13 @@ function App() {
       const coincideEstado =
         filtroEstado === 'TODOS' || t.estado === filtroEstado;
       const coincideAviso = filtroAviso === 'TODOS' || t.aviso === filtroAviso;
-      return mismaFecha && mismoProf && coincideMedio && coincideEstado && coincideAviso;
+      return (
+        mismaFecha &&
+        mismoProf &&
+        coincideMedio &&
+        coincideEstado &&
+        coincideAviso
+      );
     });
   }, [
     turnos,
@@ -440,51 +461,99 @@ function App() {
     filtroEstado !== 'TODOS' ||
     filtroAviso !== 'TODOS';
 
-  const construirFilasFranja = (slots: readonly string[], esManana: boolean) => {
-    const limiteMananaMin = 13 * 60;
-    const limiteTardeMin = 19 * 60;
-    const durConsultaActual = Number(duracionMinutos) || 30;
+  const construirFilasFranja = (
+    slots: readonly string[],
+    inicioFranjaMin: number,
+    finFranjaMin: number,
+    prefijo: string
+  ): FilaFranja[] => {
+    const filas: FilaFranja[] = [];
 
-    return slots
-      .filter((slot) => {
-        const inicioSlotMin = horaAMinutos(slot);
-        if (esManana) {
-          return inicioSlotMin + durConsultaActual <= limiteMananaMin;
-        }
-        return inicioSlotMin + durConsultaActual <= limiteTardeMin;
-      })
-      .map((slot) => {
-        const slotMin = horaAMinutos(slot);
-        const slotFinMin = slotMin + 30;
+    const turnosDeFranja = turnosDelDia.filter((t) => {
+      const inicio = horaAMinutos(t.hora);
+      return inicio >= inicioFranjaMin && inicio < finFranjaMin;
+    });
 
-        const turnoCubriendo = turnosDelDia.find((t) => {
-          const tInicio = horaAMinutos(t.hora);
-          const tFin = tInicio + (t.duracion_minutos || 30);
-          return slotMin < tFin && slotFinMin > tInicio;
-        });
+    // Filas de turnos asignados
+    for (const turno of turnosDeFranja) {
+      const tInicio = horaAMinutos(turno.hora);
+      const tFin = tInicio + (turno.duracion_minutos || 30);
 
-        const ocupadoReal = turnosOcupadosBase.some((t) => {
-          const tInicio = horaAMinutos(t.hora);
-          const tFin = tInicio + (t.duracion_minutos || 30);
-          return slotMin < tFin && slotFinMin > tInicio;
-        });
-
-        return {
-          slot,
-          turno: turnoCubriendo || null,
-          ocupadoReal,
-        };
+      filas.push({
+        tipo: 'turno',
+        key: `${prefijo}-turno-${turno.id}`,
+        ordenMin: tInicio,
+        turno,
       });
+
+      // Acceso directo para agendar ni bien termina el turno si no cae en múltiplo de 30
+      if (tFin < finFranjaMin && tFin % 30 !== 0) {
+        const horaSiguiente = minutosAHora(tFin);
+        const ocupadoSiguiente = turnosOcupadosBase.some((t) => {
+          const exInicio = horaAMinutos(t.hora);
+          const exFin = exInicio + (t.duracion_minutos || 30);
+          return tFin >= exInicio && tFin < exFin;
+        });
+
+        if (!ocupadoSiguiente) {
+          filas.push({
+            tipo: 'slot',
+            key: `${prefijo}-fin-turno-${turno.id}-${horaSiguiente}`,
+            ordenMin: tFin,
+            slot: horaSiguiente,
+            ocupadoReal: false,
+          });
+        }
+      }
+    }
+
+    // Slots disponibles de la grilla (sin generar filas extra cuando ya están cubiertos por un turno)
+    for (const slot of slots) {
+      const slotMin = horaAMinutos(slot);
+      const slotFinMin = slotMin + 30;
+
+      const cubiertoPorTurnoVisible = turnosDeFranja.some((t) => {
+        const tInicio = horaAMinutos(t.hora);
+        const tFin = tInicio + (t.duracion_minutos || 30);
+        return slotMin < tFin && slotFinMin > tInicio;
+      });
+
+      if (cubiertoPorTurnoVisible) {
+        continue;
+      }
+
+      const ocupadoReal = turnosOcupadosBase.some((t) => {
+        const tInicio = horaAMinutos(t.hora);
+        const tFin = tInicio + (t.duracion_minutos || 30);
+        return slotMin < tFin && slotFinMin > tInicio;
+      });
+
+      filas.push({
+        tipo: 'slot',
+        key: `${prefijo}-slot-${slot}`,
+        ordenMin: slotMin,
+        slot,
+        ocupadoReal,
+      });
+    }
+
+    return filas.sort((a, b) => {
+      if (a.ordenMin !== b.ordenMin) return a.ordenMin - b.ordenMin;
+      if (a.tipo === b.tipo) return 0;
+      return a.tipo === 'turno' ? -1 : 1;
+    });
   };
 
+  // Mañana: 09:00 a 13:00
   const filasManana = useMemo(
-    () => construirFilasFranja(SLOTS_MANANA, true),
-    [turnosDelDia, turnosOcupadosBase, duracionMinutos]
+    () => construirFilasFranja(SLOTS_MANANA, 9 * 60, 13 * 60, 'manana'),
+    [turnosDelDia, turnosOcupadosBase]
   );
 
+  // Tarde: 13:00 a 19:00 (cierre 19:00)
   const filasTarde = useMemo(
-    () => construirFilasFranja(SLOTS_TARDE, false),
-    [turnosDelDia, turnosOcupadosBase, duracionMinutos]
+    () => construirFilasFranja(SLOTS_TARDE, 13 * 60, 19 * 60, 'tarde'),
+    [turnosDelDia, turnosOcupadosBase]
   );
 
   const claseMensajeError = `mensaje-error ${
@@ -494,7 +563,7 @@ function App() {
   const renderTablaFranja = (
     titulo: string,
     subtitulo: string,
-    filas: ReturnType<typeof construirFilasFranja>
+    filas: FilaFranja[]
   ) => (
     <div className="franja-bloque">
       <div className="franja-header">
@@ -516,15 +585,16 @@ function App() {
             </tr>
           </thead>
           <tbody>
-            {filas.map(({ slot, turno, ocupadoReal }) => {
-              if (turno) {
+            {filas.map((fila) => {
+              if (fila.tipo === 'turno') {
+                const { turno } = fila;
                 const estaPagado = turno.estado === 'Pago';
                 return (
                   <tr
-                    key={`${titulo}-${slot}-${turno.id}`}
+                    key={fila.key}
                     className={`fila-ocupada fila-estado-${slugClase(turno.estado)}`}
                   >
-                    <td>{turno.profesional || '-'}</td>
+                    <td>{turno.profesional || '(sin asignar)'}</td>
                     <td className="celda-horario">
                       {formatearRangoHorario(turno.hora, turno.duracion_minutos)}
                     </td>
@@ -571,10 +641,16 @@ function App() {
                 );
               }
 
+              const { slot, ocupadoReal } = fila;
+
               if (ocupadoReal) {
                 return (
-                  <tr key={`${titulo}-${slot}-filtrado`} className="fila-ocupada">
-                    <td>{profesionalTabla === 'TODOS' ? '(sin asignar)' : profesionalTabla}</td>
+                  <tr key={fila.key} className="fila-ocupada">
+                    <td>
+                      {profesionalTabla === 'TODOS'
+                        ? '(sin asignar)'
+                        : profesionalTabla}
+                    </td>
                     <td className="celda-horario">{slot} hs</td>
                     <td colSpan={5} className="celda-vacia-filtro">
                       Ocupado (no coincide con los filtros activos)
@@ -584,9 +660,11 @@ function App() {
               }
 
               return (
-                <tr key={`${titulo}-${slot}-libre`} className="fila-libre">
+                <tr key={fila.key} className="fila-libre">
                   <td className="celda-sin-asignar">
-                    {profesionalTabla === 'TODOS' ? '(sin asignar)' : profesionalTabla}
+                    {profesionalTabla === 'TODOS'
+                      ? '(sin asignar)'
+                      : profesionalTabla}
                   </td>
                   <td className="celda-horario">{slot} hs</td>
                   <td colSpan={4} className="celda-libre-texto">

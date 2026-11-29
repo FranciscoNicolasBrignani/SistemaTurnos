@@ -45,7 +45,7 @@ class TurnoCrear(BaseModel):
     telefono: str
     fecha: str
     hora: str
-    duracion_minutos: int = Field(default=30, ge=15, le=240)
+    duracion_minutos: int = Field(default=30, ge=5, le=360)
     profesional: str
     prestacion: str
     valor: float = Field(default=0, ge=0)
@@ -60,7 +60,7 @@ class TurnoActualizar(BaseModel):
     telefono: str
     fecha: str
     hora: str
-    duracion_minutos: int = Field(default=30, ge=15, le=240)
+    duracion_minutos: int = Field(default=30, ge=5, le=360)
     profesional: str
     prestacion: str
     valor: float = Field(default=0, ge=0)
@@ -176,17 +176,17 @@ def validar_reglas_turno(
 
     minutos_desde_medianoche = inicio.hour * 60 + inicio.minute
     manana_inicio = 9 * 60            # 09:00
-    manana_fin_inicio = 12 * 60 + 30  # 12:30 (fin máx 13:00 para 30 min)
+    manana_fin = 13 * 60              # 13:00
     tarde_inicio = 13 * 60            # 13:00
-    tarde_fin_inicio = 18 * 60 + 30   # 18:30 (cierre a las 19:00)
+    tarde_fin = 19 * 60               # 19:00
 
-    en_manana = manana_inicio <= minutos_desde_medianoche <= manana_fin_inicio
-    en_tarde = tarde_inicio <= minutos_desde_medianoche <= tarde_fin_inicio
+    en_manana = manana_inicio <= minutos_desde_medianoche < manana_fin
+    en_tarde = tarde_inicio <= minutos_desde_medianoche < tarde_fin
 
     if not (en_manana or en_tarde):
         raise HTTPException(
             status_code=400,
-            detail="El horario de inicio debe estar entre las 09:00 y las 12:30 (mañana) o entre las 13:00 y las 18:30 (tarde).",
+            detail="El horario de inicio debe estar entre las 09:00 y las 13:00 (mañana) o entre las 13:00 y las 19:00 (tarde).",
         )
 
     if en_manana:
@@ -221,6 +221,7 @@ def validar_reglas_turno(
         ex_inicio, ex_fin = parsear_inicio_fin(
             fila["fecha"], fila["hora"], int(fila["duracion_minutos"] or 30)
         )
+        # Permite turnos consecutivos: ej. ex_fin == 11:15 e inicio == 11:15 no chocan
         if inicio < ex_fin and fin > ex_inicio:
             raise HTTPException(
                 status_code=409,
