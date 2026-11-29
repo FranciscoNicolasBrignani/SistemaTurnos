@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 import sqlite3
 from typing import List, Literal, Optional
 
@@ -45,6 +45,7 @@ class TurnoCrear(BaseModel):
     telefono: str
     fecha: str
     hora: str
+    duracion_minutos: int = Field(default=30, ge=15, le=240)
     profesional: str
     prestacion: str
     valor: float = Field(default=0, ge=0)
@@ -59,6 +60,7 @@ class TurnoActualizar(BaseModel):
     telefono: str
     fecha: str
     hora: str
+    duracion_minutos: int = Field(default=30, ge=15, le=240)
     profesional: str
     prestacion: str
     valor: float = Field(default=0, ge=0)
@@ -88,6 +90,7 @@ def init_db():
                 telefono TEXT NOT NULL,
                 fecha TEXT NOT NULL,
                 hora TEXT NOT NULL,
+                duracion_minutos INTEGER NOT NULL DEFAULT 30,
                 profesional TEXT NOT NULL DEFAULT '',
                 prestacion TEXT NOT NULL DEFAULT '',
                 valor REAL NOT NULL DEFAULT 0,
@@ -104,6 +107,7 @@ def init_db():
         }
 
         migraciones = {
+            "duracion_minutos": "ALTER TABLE turnos ADD COLUMN duracion_minutos INTEGER NOT NULL DEFAULT 30",
             "profesional": "ALTER TABLE turnos ADD COLUMN profesional TEXT NOT NULL DEFAULT ''",
             "prestacion": "ALTER TABLE turnos ADD COLUMN prestacion TEXT NOT NULL DEFAULT ''",
             "valor": "ALTER TABLE turnos ADD COLUMN valor REAL NOT NULL DEFAULT 0",
@@ -137,9 +141,11 @@ app.add_middleware(
 )
 
 
-def validar_fecha_hora(fecha_str: str, hora_str: str) -> None:
+def parsear_inicio_fin(
+    fecha_str: str, hora_str: str, duracion_minutos: int
+) -> tuple[datetime, datetime]:
     try:
-        turno_dt = datetime.strptime(
+        inicio = datetime.strptime(
             f"{fecha_str.strip()} {hora_str.strip()}", "%Y-%m-%d %H:%M"
         )
     except ValueError:
@@ -148,11 +154,78 @@ def validar_fecha_hora(fecha_str: str, hora_str: str) -> None:
             detail="El formato de fecha u hora no es válido.",
         )
 
-    if turno_dt < datetime.now():
+    fin = inicio + timedelta(minutes=duracion_minutos)
+    return inicio, fin
+
+
+def validar_reglas_turno(
+    conn: sqlite3.Connection,
+    fecha_str: str,
+    hora_str: str,
+    duracion_minutos: int,
+    profesional: str,
+    excluir_id: Optional[int] = None,
+) -> None:
+    inicio, fin = parsear_inicio_fin(fecha_str, hora_str, duracion_minutos)
+
+    if inicio < datetime.now():
         raise HTTPException(
             status_code=400,
-            detail="No se puede asignar un turno en una fecha u horario que ya pasó.",
+            detail="No podés asignar un turno en una fecha u horario que ya pasó.",
         )
+
+    minutos_desde_medianoche = inicio.hour * 60 + inicio.minute
+    manana_inicio = 9 * 60            # 09:00
+    manana_fin_inicio = 12 * 60 + 30  # 12:30 (fin máx 13:00 para 30 min)
+    tarde_inicio = 13 * 60            # 13:00
+    tarde_fin_inicio = 18 * 60 + 30   # 18:30 (cierre a las 19:00)
+
+    en_manana = manana_inicio <= minutos_desde_medianoche <= manana_fin_inicio
+    en_tarde = tarde_inicio <= minutos_desde_medianoche <= tarde_fin_inicio
+
+    if not (en_manana or en_tarde):
+        raise HTTPException(
+            status_code=400,
+            detail="El horario de inicio debe estar entre las 09:00 y las 12:30 (mañana) o entre las 13:00 y las 18:30 (tarde).",
+        )
+
+    if en_manana:
+        limite_manana = datetime(inicio.year, inicio.month, inicio.day, 13, 0)
+        if fin > limite_manana:
+            raise HTTPException(
+                status_code=400,
+                detail="Los turnos de la mañana no pueden extenderse más allá de las 13:00.",
+            )
+
+    if en_tarde:
+        limite_tarde = datetime(inicio.year, inicio.month, inicio.day, 19, 0)
+        if fin > limite_tarde:
+            raise HTTPException(
+                status_code=400,
+                detail="Los turnos de la tarde no pueden extenderse más allá de las 19:00 (cierre).",
+            )
+
+    prof_limpio = profesional.strip().lower()
+    query = """
+        SELECT id, fecha, hora, duracion_minutos, profesional
+        FROM turnos
+        WHERE fecha = ? AND LOWER(TRIM(profesional)) = ?
+    """
+    params: list = [fecha_str.strip(), prof_limpio]
+    if excluir_id is not None:
+        query += " AND id != ?"
+        params.append(excluir_id)
+
+    existentes = conn.execute(query, params).fetchall()
+    for fila in existentes:
+        ex_inicio, ex_fin = parsear_inicio_fin(
+            fila["fecha"], fila["hora"], int(fila["duracion_minutos"] or 30)
+        )
+        if inicio < ex_fin and fin > ex_inicio:
+            raise HTTPException(
+                status_code=409,
+                detail=f"El profesional ya tiene un turno asignado de {ex_inicio.strftime('%H:%M')} a {ex_fin.strftime('%H:%M')}.",
+            )
 
 
 @app.get("/turnos", response_model=List[Turno])
@@ -160,7 +233,7 @@ def listar_turnos():
     with get_db() as conn:
         filas = conn.execute(
             """
-            SELECT id, nombre, telefono, fecha, hora, profesional,
+            SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
                    prestacion, valor, pago_profesional, medio_pago, estado, aviso
             FROM turnos
             ORDER BY fecha ASC, hora ASC
@@ -171,22 +244,29 @@ def listar_turnos():
 
 @app.post("/turnos", response_model=Turno, status_code=201)
 def crear_turno(turno: TurnoCrear):
-    validar_fecha_hora(turno.fecha, turno.hora)
-
     with get_db() as conn:
+        validar_reglas_turno(
+            conn=conn,
+            fecha_str=turno.fecha,
+            hora_str=turno.hora,
+            duracion_minutos=turno.duracion_minutos,
+            profesional=turno.profesional,
+        )
+
         cursor = conn.execute(
             """
             INSERT INTO turnos (
-                nombre, telefono, fecha, hora, profesional,
+                nombre, telefono, fecha, hora, duracion_minutos, profesional,
                 prestacion, valor, pago_profesional, medio_pago, estado, aviso
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 turno.nombre.strip(),
                 turno.telefono.strip(),
                 turno.fecha.strip(),
                 turno.hora.strip(),
+                turno.duracion_minutos,
                 turno.profesional.strip(),
                 turno.prestacion.strip(),
                 turno.valor,
@@ -200,7 +280,7 @@ def crear_turno(turno: TurnoCrear):
         nuevo_id = cursor.lastrowid
         fila = conn.execute(
             """
-            SELECT id, nombre, telefono, fecha, hora, profesional,
+            SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
                    prestacion, valor, pago_profesional, medio_pago, estado, aviso
             FROM turnos
             WHERE id = ?
@@ -212,8 +292,6 @@ def crear_turno(turno: TurnoCrear):
 
 @app.put("/turnos/{turno_id}", response_model=Turno)
 def actualizar_turno(turno_id: int, turno: TurnoActualizar):
-    validar_fecha_hora(turno.fecha, turno.hora)
-
     with get_db() as conn:
         existente = conn.execute(
             "SELECT id FROM turnos WHERE id = ?", (turno_id,)
@@ -221,12 +299,21 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
         if not existente:
             raise HTTPException(status_code=404, detail="Turno no encontrado.")
 
+        validar_reglas_turno(
+            conn=conn,
+            fecha_str=turno.fecha,
+            hora_str=turno.hora,
+            duracion_minutos=turno.duracion_minutos,
+            profesional=turno.profesional,
+            excluir_id=turno_id,
+        )
+
         conn.execute(
             """
             UPDATE turnos
-            SET nombre = ?, telefono = ?, fecha = ?, hora = ?, profesional = ?,
-                prestacion = ?, valor = ?, pago_profesional = ?, medio_pago = ?,
-                estado = ?, aviso = ?
+            SET nombre = ?, telefono = ?, fecha = ?, hora = ?, duracion_minutos = ?,
+                profesional = ?, prestacion = ?, valor = ?, pago_profesional = ?,
+                medio_pago = ?, estado = ?, aviso = ?
             WHERE id = ?
             """,
             (
@@ -234,6 +321,7 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
                 turno.telefono.strip(),
                 turno.fecha.strip(),
                 turno.hora.strip(),
+                turno.duracion_minutos,
                 turno.profesional.strip(),
                 turno.prestacion.strip(),
                 turno.valor,
@@ -248,7 +336,7 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
 
         fila = conn.execute(
             """
-            SELECT id, nombre, telefono, fecha, hora, profesional,
+            SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
                    prestacion, valor, pago_profesional, medio_pago, estado, aviso
             FROM turnos
             WHERE id = ?
