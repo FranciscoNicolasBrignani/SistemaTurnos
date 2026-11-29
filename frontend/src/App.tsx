@@ -312,6 +312,15 @@ function App() {
     mes0: hoyDate.getMonth(),
   });
 
+  // Calendario de consulta debajo de la tabla de profesionales registrados
+  const [profesionalCalendarioId, setProfesionalCalendarioId] = useState<number | null>(
+    null
+  );
+  const [mesVistaProf, setMesVistaProf] = useState<{ anio: number; mes0: number }>({
+    anio: hoyDate.getFullYear(),
+    mes0: hoyDate.getMonth(),
+  });
+
   // Filtros de agenda
   const [fechaTabla, setFechaTabla] = useState<string>(obtenerHoyISO());
   const [profesionalTabla, setProfesionalTabla] = useState<string>('TODOS');
@@ -457,6 +466,7 @@ function App() {
         setMesCalendario({ anio: a, mes0: m - 1 });
       }
     }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const guardarProfesional = async (e: React.FormEvent) => {
@@ -537,6 +547,9 @@ function App() {
           limpiarFormularioProfesional();
           setMostrarFormProfesional(false);
         }
+        if (profesionalCalendarioId === id) {
+          setProfesionalCalendarioId(null);
+        }
         setMensajeExito('Profesional eliminado.');
         obtenerProfesionales();
       } else {
@@ -566,6 +579,47 @@ function App() {
     }
     return celdas;
   }, [mesCalendario]);
+
+  const celdasVistaProf = useMemo(() => {
+    const { anio, mes0 } = mesVistaProf;
+    const primerDia = new Date(anio, mes0, 1);
+    const offsetInicio = (primerDia.getDay() + 6) % 7;
+    const totalDias = new Date(anio, mes0 + 1, 0).getDate();
+
+    const celdas: Array<{ dia: number | null; fechaISO: string | null }> = [];
+    for (let i = 0; i < offsetInicio; i++) {
+      celdas.push({ dia: null, fechaISO: null });
+    }
+    for (let d = 1; d <= totalDias; d++) {
+      celdas.push({
+        dia: d,
+        fechaISO: construirFechaISO(anio, mes0, d),
+      });
+    }
+    return celdas;
+  }, [mesVistaProf]);
+
+  const profesionalViendoCalendario = useMemo(
+    () => profesionales.find((p) => p.id === profesionalCalendarioId) || null,
+    [profesionales, profesionalCalendarioId]
+  );
+
+  const abrirCalendarioProfesional = (prof: Profesional) => {
+    if (profesionalCalendarioId === prof.id) {
+      setProfesionalCalendarioId(null);
+      return;
+    }
+
+    setProfesionalCalendarioId(prof.id);
+    if (prof.dias_trabajo && prof.dias_trabajo.length > 0) {
+      const [a, m] = prof.dias_trabajo[0].split('-').map(Number);
+      if (a && m) {
+        setMesVistaProf({ anio: a, mes0: m - 1 });
+        return;
+      }
+    }
+    setMesVistaProf({ anio: hoyDate.getFullYear(), mes0: hoyDate.getMonth() });
+  };
 
   const turnosDelDia = useMemo(() => {
     return turnos.filter((t) => {
@@ -1559,15 +1613,15 @@ function App() {
                       {p.hora_desde} - {p.hora_hasta} hs
                     </td>
                     <td>
-                      {p.dias_trabajo.length > 0 ? (
-                        <span className="duracion-tag">
-                          {p.dias_trabajo.length} día(s):{' '}
-                          {p.dias_trabajo.slice(0, 4).map(formatearFecha).join(', ')}
-                          {p.dias_trabajo.length > 4 ? '…' : ''}
-                        </span>
-                      ) : (
-                        <span className="celda-sin-asignar">Sin días marcados</span>
-                      )}
+                      <button
+                        type="button"
+                        className="btn-sm btn-ver-calendario"
+                        onClick={() => abrirCalendarioProfesional(p)}
+                      >
+                        {profesionalCalendarioId === p.id
+                          ? 'Ocultar calendario'
+                          : 'Ver calendario'}
+                      </button>
                     </td>
                     <td className="celda-acciones">
                       <button
@@ -1590,6 +1644,91 @@ function App() {
               </tbody>
             </table>
           </div>
+
+          {profesionalViendoCalendario && (
+            <div className="calendario-contenedor calendario-vista-prof">
+              <div className="calendario-top">
+                <span className="calendario-titulo">
+                  Días de trabajo de{' '}
+                  <strong>{profesionalViendoCalendario.nombre}</strong> (
+                  {profesionalViendoCalendario.turno_trabajo} ·{' '}
+                  {profesionalViendoCalendario.hora_desde} a{' '}
+                  {profesionalViendoCalendario.hora_hasta} hs)
+                </span>
+                <div className="calendario-controles">
+                  <button
+                    type="button"
+                    className="btn-sm btn-secundario"
+                    onClick={() =>
+                      setMesVistaProf((prev) => {
+                        const f = new Date(prev.anio, prev.mes0 - 1, 1);
+                        return { anio: f.getFullYear(), mes0: f.getMonth() };
+                      })
+                    }
+                  >
+                    ‹ Mes anterior
+                  </button>
+                  <strong className="calendario-mes-label">
+                    {MESES_ES[mesVistaProf.mes0]} {mesVistaProf.anio}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-sm btn-secundario"
+                    onClick={() =>
+                      setMesVistaProf((prev) => {
+                        const f = new Date(prev.anio, prev.mes0 + 1, 1);
+                        return { anio: f.getFullYear(), mes0: f.getMonth() };
+                      })
+                    }
+                  >
+                    Mes siguiente ›
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="btn-sm btn-limpiar-filtros"
+                  onClick={() => setProfesionalCalendarioId(null)}
+                >
+                  Cerrar
+                </button>
+              </div>
+
+              <div className="calendario-grilla">
+                {DIAS_SEMANA_CORTOS.map((d) => (
+                  <div key={d} className="calendario-dia-encabezado">
+                    {d}
+                  </div>
+                ))}
+
+                {celdasVistaProf.map((celda, idx) => {
+                  if (!celda.dia || !celda.fechaISO) {
+                    return (
+                      <div
+                        key={`vista-vacio-${idx}`}
+                        className="calendario-celda vacia"
+                      />
+                    );
+                  }
+
+                  const trabajaEseDia =
+                    profesionalViendoCalendario.dias_trabajo.includes(
+                      celda.fechaISO
+                    );
+
+                  return (
+                    <div
+                      key={celda.fechaISO}
+                      className={`calendario-celda dia-lectura ${
+                        trabajaEseDia ? 'dia-trabaja-verde' : ''
+                      }`}
+                    >
+                      {celda.dia}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       )}
 

@@ -680,3 +680,39 @@ button:active {
   justify-content: flex-end;
   margin-bottom: 1rem;
 }
+
+.btn-ver-calendario {
+  background: #0f766e;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.35rem 0.65rem;
+  cursor: pointer;
+}
+
+.btn-ver-calendario:hover {
+  background: #115e59;
+}
+
+.calendario-vista-prof {
+  margin-top: 1rem;
+}
+
+.calendario-celda.dia-lectura {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.calendario-celda.dia-lectura.dia-trabaja-verde {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #ffffff;
+  font-weight: 700;
+}
