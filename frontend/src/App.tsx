@@ -113,6 +113,11 @@ interface Turno {
   estado: EstadoTurno;
   aviso: AvisoTurno;
   observaciones?: string;
+  dni?: string;
+  tiene_obra_social?: boolean;
+  obra_social?: string | null;
+  plan?: string | null;
+  nro_afiliado?: string | null;
 }
 
 interface Profesional {
@@ -126,18 +131,18 @@ interface Profesional {
 
 type FilaFranja =
   | {
-      tipo: 'turno';
-      key: string;
-      ordenMin: number;
-      turno: Turno;
-    }
+    tipo: 'turno';
+    key: string;
+    ordenMin: number;
+    turno: Turno;
+  }
   | {
-      tipo: 'slot';
-      key: string;
-      ordenMin: number;
-      slot: string;
-      ocupadoReal: boolean;
-    };
+    tipo: 'slot';
+    key: string;
+    ordenMin: number;
+    slot: string;
+    ocupadoReal: boolean;
+  };
 
 const slugClase = (texto: string): string =>
   texto
@@ -914,22 +919,27 @@ function App() {
       return;
     }
 
+    const tieneOS = Boolean(turnoEditando.tiene_obra_social);
     const turnoActualizado = {
       nombre: turnoEditando.nombre,
       telefono: turnoEditando.telefono,
+      dni: turnoEditando.dni || '',
       fecha: turnoEditando.fecha,
       hora: turnoEditando.hora,
-      duracion_minutos: dur,
-      profesional: profObj ? profObj.nombre : turnoEditando.profesional.trim(),
+      duracion_minutos: turnoEditando.duracion_minutos || 30,
+      profesional: turnoEditando.profesional,
       prestacion: turnoEditando.prestacion,
-      valor: Number(turnoEditando.valor) || 0,
-      pago_profesional: Number(turnoEditando.pago_profesional) || 0,
+      valor: turnoEditando.valor,
+      pago_profesional: turnoEditando.pago_profesional,
       medio_pago: turnoEditando.medio_pago,
       estado: turnoEditando.estado,
       aviso: turnoEditando.aviso,
-      observaciones: (turnoEditando.observaciones || '').trim(),
+      tiene_obra_social: tieneOS,
+      obra_social: tieneOS ? turnoEditando.obra_social?.trim() || null : null,
+      plan: tieneOS ? turnoEditando.plan?.trim() || null : null,
+      nro_afiliado: tieneOS ? turnoEditando.nro_afiliado?.trim() || null : null,
+      observaciones: turnoEditando.observaciones || '',
     };
-
     try {
       const response = await fetch(`http://127.0.0.1:8000/turnos/${id}`, {
         method: 'PUT',
@@ -1018,9 +1028,9 @@ function App() {
       observaciones: observaciones.trim(),
       dni,
       tiene_obra_social: tieneObraSocial,
-  obra_social: tieneObraSocial ? obraSocial.trim() || null : null,
-  plan: tieneObraSocial ? plan.trim() || null : null,
-  nro_afiliado: tieneObraSocial ? nroAfiliado.trim() || null : null,
+      obra_social: tieneObraSocial ? obraSocial.trim() || null : null,
+      plan: tieneObraSocial ? plan.trim() || null : null,
+      nro_afiliado: tieneObraSocial ? nroAfiliado.trim() || null : null,
     };
 
     try {
@@ -1163,9 +1173,8 @@ function App() {
     [turnosDelDia, turnosOcupadosBase]
   );
 
-  const claseMensajeError = `mensaje-error ${
-    mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
-  }`;
+  const claseMensajeError = `mensaje-error ${mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
+    }`;
 
   const renderTablaFranja = (
     titulo: string,
@@ -1219,9 +1228,8 @@ function App() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${
-                          estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                        }`}
+                        className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                          }`}
                       >
                         {estaPagado
                           ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -1420,7 +1428,7 @@ function App() {
 
                   const tieneHorario = Boolean(
                     dispPorFecha[celda.fechaISO] &&
-                      dispPorFecha[celda.fechaISO].length > 0
+                    dispPorFecha[celda.fechaISO].length > 0
                   );
                   const esDiaActivo = fechaActivaEdicion === celda.fechaISO;
 
@@ -1428,9 +1436,8 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-btn ${
-                        tieneHorario ? 'seleccionado' : ''
-                      } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-btn ${tieneHorario ? 'seleccionado' : ''
+                        } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
                       onClick={() => seleccionarDiaEnEditor(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -1739,76 +1746,76 @@ function App() {
         </div>
 
         <div className="campo">
-  <label htmlFor="dni">DNI</label>
-  <input
-    id="dni"
-    type="text"
-    placeholder="Ej: 35123456"
-    value={dni}
-    onChange={(e) => setDni(e.target.value)}
-    required
-  />
-</div>
+          <label htmlFor="dni">DNI</label>
+          <input
+            id="dni"
+            type="text"
+            placeholder="Ej: 35123456"
+            value={dni}
+            onChange={(e) => setDni(e.target.value)}
+            required
+          />
+        </div>
 
-<div className="campo campo-checkbox">
-  <label htmlFor="tieneObraSocial">
-    <input
-      id="tieneObraSocial"
-      type="checkbox"
-      checked={tieneObraSocial}
-      onChange={(e) => {
-        const checked = e.target.checked;
-        setTieneObraSocial(checked);
-        if (!checked) {
-          setObraSocial('');
-          setPlan('');
-          setNroAfiliado('');
-        }
-      }}
-    />
-    Tiene obra social
-  </label>
-</div>
+        <div className="campo campo-checkbox">
+          <label htmlFor="tieneObraSocial">
+            <input
+              id="tieneObraSocial"
+              type="checkbox"
+              checked={tieneObraSocial}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setTieneObraSocial(checked);
+                if (!checked) {
+                  setObraSocial('');
+                  setPlan('');
+                  setNroAfiliado('');
+                }
+              }}
+            />
+            Tiene obra social
+          </label>
+        </div>
 
-{tieneObraSocial && (
-  <>
-    <div className="campo">
-      <label htmlFor="obraSocial">Nombre de la obra social</label>
-      <input
-        id="obraSocial"
-        type="text"
-        placeholder="Ej: OSDE"
-        value={obraSocial}
-        onChange={(e) => setObraSocial(e.target.value)}
-        required
-      />
-    </div>
+        {tieneObraSocial && (
+          <>
+            <div className="campo">
+              <label htmlFor="obraSocial">Nombre de la obra social</label>
+              <input
+                id="obraSocial"
+                type="text"
+                placeholder="Ej: OSDE"
+                value={obraSocial}
+                onChange={(e) => setObraSocial(e.target.value)}
+                required
+              />
+            </div>
 
-    <div className="campo">
-      <label htmlFor="plan">Plan</label>
-      <input
-        id="plan"
-        type="text"
-        placeholder="Ej: 210"
-        value={plan}
-        onChange={(e) => setPlan(e.target.value)}
-        required
-      />
-    </div>
+            <div className="campo">
+              <label htmlFor="plan">Plan</label>
+              <input
+                id="plan"
+                type="text"
+                placeholder="Ej: 210"
+                value={plan}
+                onChange={(e) => setPlan(e.target.value)}
+                required
+              />
+            </div>
 
-    <div className="campo">
-      <label htmlFor="nroAfiliado">N° de afiliado</label>
-      <input
-        id="nroAfiliado"
-        type="text"
-        placeholder="Ej: 123456789/01"
-        value={nroAfiliado}
-        onChange={(e) => setNroAfiliado(e.target.value)}
-        required
-      />
-    </div>
-  </>
-)}
+            <div className="campo">
+              <label htmlFor="nroAfiliado">N° de afiliado</label>
+              <input
+                id="nroAfiliado"
+                type="text"
+                placeholder="Ej: 123456789/01"
+                value={nroAfiliado}
+                onChange={(e) => setNroAfiliado(e.target.value)}
+                required
+              />
+            </div>
+          </>
+        )}
 
         <div className="campo campo-observaciones">
           <label htmlFor="observaciones">Observaciones</label>
@@ -2085,7 +2092,7 @@ function App() {
 
                   const franjasDia =
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                      celda.fechaISO
+                    celda.fechaISO
                     ];
                   const trabajaEseDia = Boolean(franjasDia && franjasDia.length > 0);
                   const esSeleccionado = fechaConsultadaProf === celda.fechaISO;
@@ -2094,9 +2101,8 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-lectura ${
-                        trabajaEseDia ? 'dia-trabaja-verde' : ''
-                      } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-lectura ${trabajaEseDia ? 'dia-trabaja-verde' : ''
+                        } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
                       onClick={() => setFechaConsultadaProf(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -2110,7 +2116,7 @@ function App() {
                   <strong>{formatearFecha(fechaConsultadaProf)}:</strong>{' '}
                   {formatearFranjasDia(
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                      fechaConsultadaProf
+                    fechaConsultadaProf
                     ]
                   )}
                 </div>
@@ -2193,6 +2199,32 @@ function App() {
                     : 'Sin observaciones'}
                 </span>
               </div>
+
+              <div className="detalle-turno-item">
+                <strong>DNI:</strong>
+                <span>{turnoViendoDetalle.dni?.trim() || '-'}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Obra social:</strong>
+                <span>{turnoViendoDetalle.tiene_obra_social ? 'Sí' : 'No'}</span>
+              </div>
+              {turnoViendoDetalle.tiene_obra_social && (
+                <>
+                  <div className="detalle-turno-item">
+                    <strong>Nombre de la obra social:</strong>
+                    <span>{turnoViendoDetalle.obra_social?.trim() || '-'}</span>
+                  </div>
+                  <div className="detalle-turno-item">
+                    <strong>Plan:</strong>
+                    <span>{turnoViendoDetalle.plan?.trim() || '-'}</span>
+                  </div>
+                  <div className="detalle-turno-item">
+                    <strong>N° de afiliado:</strong>
+                    <span>{turnoViendoDetalle.nro_afiliado?.trim() || '-'}</span>
+                  </div>
+                </>
+              )}
+
             </div>
 
             <div className="modal-botones">
@@ -2239,6 +2271,17 @@ function App() {
                     setTurnoEditando({ ...turnoEditando, nombre: e.target.value })
                   }
                   required
+                />
+              </div>
+              <div className="modal-campo">
+                <label>DNI</label>
+                <input
+                  type="text"
+                  placeholder="Ej: 35123456"
+                  value={turnoEditando.dni || ''}
+                  onChange={(e) =>
+                    setTurnoEditando({ ...turnoEditando, dni: e.target.value })
+                  }
                 />
               </div>
               <div className="modal-campo">
@@ -2413,6 +2456,76 @@ function App() {
                   ))}
                 </select>
               </div>
+
+              <div className="modal-campo campo-checkbox">
+                <label htmlFor="editar-tiene-obra-social">
+                  <input
+                    id="editar-tiene-obra-social"
+                    type="checkbox"
+                    checked={Boolean(turnoEditando.tiene_obra_social)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setTurnoEditando({
+                        ...turnoEditando,
+                        tiene_obra_social: checked,
+                        obra_social: checked ? turnoEditando.obra_social ?? '' : null,
+                        plan: checked ? turnoEditando.plan ?? '' : null,
+                        nro_afiliado: checked ? turnoEditando.nro_afiliado ?? '' : null,
+                      });
+                    }}
+                  />
+                  Tiene obra social
+                </label>
+              </div>
+
+              {turnoEditando.tiene_obra_social && (
+                <div className="grupo-obra-social">
+                  <div className="modal-campo">
+                    <label>Nombre de la obra social</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: OSDE"
+                      value={turnoEditando.obra_social || ''}
+                      onChange={(e) =>
+                        setTurnoEditando({
+                          ...turnoEditando,
+                          obra_social: e.target.value,
+                        })
+                      }
+                      required
+                    />
+                  </div>
+                  <div className="modal-campo">
+                    <label>Plan</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: 210"
+                      value={turnoEditando.plan || ''}
+                      onChange={(e) =>
+                        setTurnoEditando({
+                          ...turnoEditando,
+                          plan: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="modal-campo">
+                    <label>N° de afiliado</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: 123456789/01"
+                      value={turnoEditando.nro_afiliado || ''}
+                      onChange={(e) =>
+                        setTurnoEditando({
+                          ...turnoEditando,
+                          nro_afiliado: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="modal-campo">
                 <label>Observaciones</label>
                 <textarea
