@@ -39,7 +39,15 @@ const AVISOS_TODOS = [
   'Reagendar',
 ] as const;
 
-const DURACIONES_MIN = [15, 20, 30, 45, 60, 75, 90, 120] as const;
+const DURACIONES_OPCIONES = [
+  { minutos: 15, etiqueta: '15 minutos' },
+  { minutos: 20, etiqueta: '20 minutos' },
+  { minutos: 30, etiqueta: '30 minutos' },
+  { minutos: 60, etiqueta: '1 hora' },
+  { minutos: 75, etiqueta: '1 hora y cuarto' },
+  { minutos: 90, etiqueta: '1 hora y media' },
+  { minutos: 120, etiqueta: '2 horas' },
+] as const;
 
 const DIAS_SEMANA_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 
@@ -181,9 +189,13 @@ const formatearRangoHorario = (horaInicio: string, duracionMin: number): string 
   return `${horaInicio} - ${minutosAHora(finMin)} hs`;
 };
 
-const formatearDuracionDetalle = (duracionMin: number): string => {
+const formatearDuracion = (duracionMin: number): string => {
   const mins = duracionMin || 30;
-  if (mins > 60) {
+  const encontrada = DURACIONES_OPCIONES.find((op) => op.minutos === mins);
+  if (encontrada) {
+    return encontrada.etiqueta;
+  }
+  if (mins >= 60) {
     const horasNum = mins / 60;
     const horasFormateadas = Number.isInteger(horasNum)
       ? `${horasNum} ${horasNum === 1 ? 'hora' : 'horas'}`
@@ -191,6 +203,15 @@ const formatearDuracionDetalle = (duracionMin: number): string => {
     return `${mins} minutos (${horasFormateadas})`;
   }
   return `${mins} minutos`;
+};
+
+const formatearDuracionDetalle = (duracionMin: number): string => {
+  const mins = duracionMin || 30;
+  const etiqueta = formatearDuracion(mins);
+  if (mins >= 60) {
+    return `${mins} minutos (${etiqueta})`;
+  }
+  return etiqueta;
 };
 
 const formatearFecha = (fechaISO: string): string => {
@@ -926,7 +947,7 @@ function App() {
       dni: turnoEditando.dni || '',
       fecha: turnoEditando.fecha,
       hora: turnoEditando.hora,
-      duracion_minutos: turnoEditando.duracion_minutos || 30,
+      duracion_minutos: dur,
       profesional: turnoEditando.profesional,
       prestacion: turnoEditando.prestacion,
       valor: turnoEditando.valor,
@@ -1218,7 +1239,7 @@ function App() {
                     <td>
                       {turno.prestacion || '-'}{' '}
                       <span className="duracion-tag">
-                        ({turno.duracion_minutos || 30} min)
+                        ({formatearDuracion(turno.duracion_minutos)})
                       </span>
                     </td>
                     <td>
@@ -1657,15 +1678,15 @@ function App() {
         </div>
 
         <div className="campo">
-          <label htmlFor="duracion">Duración de la consulta (minutos)</label>
+          <label htmlFor="duracion">Duración de la consulta</label>
           <select
             id="duracion"
             value={duracionMinutos}
             onChange={(e) => setDuracionMinutos(Number(e.target.value))}
           >
-            {DURACIONES_MIN.map((min) => (
-              <option key={min} value={min}>
-                {min} minutos
+            {DURACIONES_OPCIONES.map((op) => (
+              <option key={op.minutos} value={op.minutos}>
+                {op.etiqueta}
               </option>
             ))}
           </select>
@@ -1833,7 +1854,9 @@ function App() {
           <span className={`badge estado-${slugClase(estado)}`}>{estado}</span>
           <span className={`badge pago-${slugClase(medioPago)}`}>{medioPago}</span>
           <span className={`badge aviso-${slugClase(aviso)}`}>{aviso}</span>
-          <span className="badge badge-duracion">{duracionMinutos} min</span>
+          <span className="badge badge-duracion">
+            {formatearDuracion(duracionMinutos)}
+          </span>
         </div>
 
         <button
@@ -2320,7 +2343,7 @@ function App() {
                 />
               </div>
               <div className="modal-campo">
-                <label>Duración (minutos)</label>
+                <label>Duración</label>
                 <select
                   value={turnoEditando.duracion_minutos || 30}
                   onChange={(e) =>
@@ -2330,9 +2353,9 @@ function App() {
                     })
                   }
                 >
-                  {DURACIONES_MIN.map((min) => (
-                    <option key={min} value={min}>
-                      {min} minutos
+                  {DURACIONES_OPCIONES.map((op) => (
+                    <option key={op.minutos} value={op.minutos}>
+                      {op.etiqueta}
                     </option>
                   ))}
                 </select>
