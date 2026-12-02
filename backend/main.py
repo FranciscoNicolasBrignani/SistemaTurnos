@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 import json
 import sqlite3
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -40,7 +40,10 @@ AvisoTurno = Literal[
     "Reagendar",
 ]
 
-TurnoTrabajo = Literal["Mañana", "Tarde", "Ambos"]
+
+class FranjaHoraria(BaseModel):
+    desde: str
+    hasta: str
 
 
 class TurnoCrear(BaseModel):
@@ -81,10 +84,10 @@ class ProfesionalBase(BaseModel):
     nombre: str
     especialidad: str = ""
     telefono: str = ""
-    turno_trabajo: TurnoTrabajo = "Mañana"
-    hora_desde: str = "09:00"
-    hora_hasta: str = "13:00"
-    dias_trabajo: List[str] = Field(default_factory=list)  
+    disponibilidad_por_fecha: Dict[str, List[FranjaHoraria]] = Field(
+        default_factory=dict
+    )
+    dias_trabajo: List[str] = Field(default_factory=list)
 
 
 class Profesional(ProfesionalBase):
@@ -126,19 +129,16 @@ def init_db():
                 nombre TEXT NOT NULL UNIQUE,
                 especialidad TEXT NOT NULL DEFAULT '',
                 telefono TEXT NOT NULL DEFAULT '',
-                turno_trabajo TEXT NOT NULL DEFAULT 'Mañana',
-                hora_desde TEXT NOT NULL DEFAULT '09:00',
-                hora_hasta TEXT NOT NULL DEFAULT '13:00',
+                disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{}',
                 dias_trabajo TEXT NOT NULL DEFAULT '[]'
             )
             """
         )
 
-        columnas_existentes = {
+        cols_turnos = {
             fila["name"] for fila in conn.execute("PRAGMA table_info(turnos)").fetchall()
         }
-
-        migraciones = {
+        migraciones_turnos = {
             "duracion_minutos": "ALTER TABLE turnos ADD COLUMN duracion_minutos INTEGER NOT NULL DEFAULT 30",
             "profesional": "ALTER TABLE turnos ADD COLUMN profesional TEXT NOT NULL DEFAULT ''",
             "prestacion": "ALTER TABLE turnos ADD COLUMN prestacion TEXT NOT NULL DEFAULT ''",
@@ -148,21 +148,73 @@ def init_db():
             "estado": "ALTER TABLE turnos ADD COLUMN estado TEXT NOT NULL DEFAULT 'Falta pagar'",
             "aviso": "ALTER TABLE turnos ADD COLUMN aviso TEXT NOT NULL DEFAULT 'Por confirmar'",
         }
-
-        for col, sql in migraciones.items():
-            if col not in columnas_existentes:
+        for col, sql in migraciones_turnos.items():
+            if col not in cols_turnos:
                 conn.execute(sql)
 
+        cols_prof = {
+            fila["name"]
+            for fila in conn.execute("PRAGMA table_info(profesionales)").fetchall()
+        }
+        if "disponibilidad_por_fecha" not in cols_prof:
+            conn.execute(
+                "ALTER TABLE profesionales ADD COLUMN disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{}'"
+            )
+
         conn.commit()
+
+
+def hora_a_minutos(hora_str: str) -> int:
+    partes = hora_str.strip().split(":")
+    return int(partes[0]) * 60 + int(partes[1])
+
+
+def normalizar_disponibilidad(
+    raw_disp: dict, dias_fallback: List[str]
+) -> tuple[Dict[str, List[dict]], List[str]]:
+    limpio: Dict[str, List[dict]] = {}
+    if isinstance(raw_disp, dict):
+        for fecha_key, franjas in raw_disp.items():
+            if not isinstance(fecha_key, str) or not fecha_key.strip():
+                continue
+            f_key = fecha_key.strip()
+            lista_franjas: List[dict] = []
+            if isinstance(franjas, list):
+                for item in franjas:
+                    if isinstance(item, dict):
+                        desde = str(item.get("desde", "")).strip()
+                        hasta = str(item.get("hasta", "")).strip()
+                        if desde and hasta:
+                            lista_franjas.append({"desde": desde, "hasta": hasta})
+            lista_franjas.sort(key=lambda x: hora_a_minutos(x["desde"]))
+            if lista_franjas:
+                limpio[f_key] = lista_franjas
+
+    for d in dias_fallback:
+        f_key = d.strip()
+        if f_key and f_key not in limpio:
+            limpio[f_key] = [{"desde": "09:00", "hasta": "13:00"}]
+
+    dias_ordenados = sorted(limpio.keys())
+    return limpio, dias_ordenados
 
 
 def serializar_profesional(fila: sqlite3.Row) -> dict:
     data = dict(fila)
     try:
-        dias = json.loads(data.get("dias_trabajo") or "[]")
-        data["dias_trabajo"] = sorted(set(d for d in dias if isinstance(d, str)))
+        dias_raw = json.loads(data.get("dias_trabajo") or "[]")
+        dias_lista = [d for d in dias_raw if isinstance(d, str)]
     except json.JSONDecodeError:
-        data["dias_trabajo"] = []
+        dias_lista = []
+
+    try:
+        disp_raw = json.loads(data.get("disponibilidad_por_fecha") or "{}")
+    except json.JSONDecodeError:
+        disp_raw = {}
+
+    disp_limpia, dias_ordenados = normalizar_disponibilidad(disp_raw, dias_lista)
+    data["disponibilidad_por_fecha"] = disp_limpia
+    data["dias_trabajo"] = dias_ordenados
     return data
 
 
@@ -208,6 +260,27 @@ def validar_reglas_turno(
     profesional: str,
     excluir_id: Optional[int] = None,
 ) -> None:
+    prof_limpio = profesional.strip().lower()
+    if not prof_limpio:
+        raise HTTPException(
+            status_code=400,
+            detail="Debés seleccionar un profesional registrado en el sistema.",
+        )
+
+    prof_fila = conn.execute(
+        """
+        SELECT id, nombre, disponibilidad_por_fecha, dias_trabajo
+        FROM profesionales
+        WHERE LOWER(TRIM(nombre)) = ?
+        """,
+        (prof_limpio,),
+    ).fetchone()
+    if not prof_fila:
+        raise HTTPException(
+            status_code=400,
+            detail="No podés agendar un turno porque el profesional no está cargado en el sistema.",
+        )
+
     inicio, fin = parsear_inicio_fin(fecha_str, hora_str, duracion_minutos)
 
     if inicio < datetime.now():
@@ -217,10 +290,11 @@ def validar_reglas_turno(
         )
 
     minutos_desde_medianoche = inicio.hour * 60 + inicio.minute
-    manana_inicio = 9 * 60            
-    manana_fin = 13 * 60              
-    tarde_inicio = 13 * 60           
-    tarde_fin = 19 * 60               
+    minutos_fin = minutos_desde_medianoche + duracion_minutos
+    manana_inicio = 9 * 60
+    manana_fin = 13 * 60
+    tarde_inicio = 13 * 60
+    tarde_fin = 19 * 60
 
     en_manana = manana_inicio <= minutos_desde_medianoche < manana_fin
     en_tarde = tarde_inicio <= minutos_desde_medianoche < tarde_fin
@@ -247,7 +321,33 @@ def validar_reglas_turno(
                 detail="Los turnos de la tarde no pueden extenderse más allá de las 19:00 (cierre).",
             )
 
-    prof_limpio = profesional.strip().lower()
+    prof_serializado = serializar_profesional(prof_fila)
+    disp_por_fecha = prof_serializado.get("disponibilidad_por_fecha") or {}
+    dias_trabajo = prof_serializado.get("dias_trabajo") or []
+    tiene_configuracion = bool(disp_por_fecha) or bool(dias_trabajo)
+    franjas_dia = disp_por_fecha.get(fecha_str.strip()) or []
+
+    if tiene_configuracion and not franjas_dia:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{prof_serializado['nombre']} no tiene horarios asignados para el día {fecha_str.strip()}.",
+        )
+
+    if franjas_dia:
+        entra_en_franja = any(
+            hora_a_minutos(f["desde"]) <= minutos_desde_medianoche
+            and minutos_fin <= hora_a_minutos(f["hasta"])
+            for f in franjas_dia
+        )
+        if not entra_en_franja:
+            franjas_texto = " · ".join(
+                f"{f['desde']} a {f['hasta']} hs" for f in franjas_dia
+            )
+            raise HTTPException(
+                status_code=400,
+                detail=f"{prof_serializado['nombre']} el {fecha_str.strip()} está disponible en: {franjas_texto}.",
+            )
+
     query = """
         SELECT id, fecha, hora, duracion_minutos, profesional
         FROM turnos
@@ -275,8 +375,7 @@ def listar_profesionales():
     with get_db() as conn:
         filas = conn.execute(
             """
-            SELECT id, nombre, especialidad, telefono, turno_trabajo,
-                   hora_desde, hora_hasta, dias_trabajo
+            SELECT id, nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
             FROM profesionales
             ORDER BY nombre ASC
             """
@@ -290,7 +389,11 @@ def crear_profesional(prof: ProfesionalBase):
     if not nombre_limpio:
         raise HTTPException(status_code=400, detail="El nombre del profesional es obligatorio.")
 
-    dias_limpios = sorted(set(d.strip() for d in prof.dias_trabajo if d.strip()))
+    disp_raw = {
+        k: [{"desde": f.desde, "hasta": f.hasta} for f in v]
+        for k, v in prof.disponibilidad_por_fecha.items()
+    }
+    disp_limpia, dias_limpios = normalizar_disponibilidad(disp_raw, prof.dias_trabajo)
 
     with get_db() as conn:
         existente = conn.execute(
@@ -306,18 +409,15 @@ def crear_profesional(prof: ProfesionalBase):
         cursor = conn.execute(
             """
             INSERT INTO profesionales (
-                nombre, especialidad, telefono, turno_trabajo,
-                hora_desde, hora_hasta, dias_trabajo
+                nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?)
             """,
             (
                 nombre_limpio,
                 prof.especialidad.strip(),
                 prof.telefono.strip(),
-                prof.turno_trabajo,
-                prof.hora_desde.strip(),
-                prof.hora_hasta.strip(),
+                json.dumps(disp_limpia),
                 json.dumps(dias_limpios),
             ),
         )
@@ -325,8 +425,7 @@ def crear_profesional(prof: ProfesionalBase):
         nuevo_id = cursor.lastrowid
         fila = conn.execute(
             """
-            SELECT id, nombre, especialidad, telefono, turno_trabajo,
-                   hora_desde, hora_hasta, dias_trabajo
+            SELECT id, nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
             FROM profesionales
             WHERE id = ?
             """,
@@ -341,7 +440,11 @@ def actualizar_profesional(prof_id: int, prof: ProfesionalBase):
     if not nombre_limpio:
         raise HTTPException(status_code=400, detail="El nombre del profesional es obligatorio.")
 
-    dias_limpios = sorted(set(d.strip() for d in prof.dias_trabajo if d.strip()))
+    disp_raw = {
+        k: [{"desde": f.desde, "hasta": f.hasta} for f in v]
+        for k, v in prof.disponibilidad_por_fecha.items()
+    }
+    disp_limpia, dias_limpios = normalizar_disponibilidad(disp_raw, prof.dias_trabajo)
 
     with get_db() as conn:
         existente = conn.execute(
@@ -353,17 +456,15 @@ def actualizar_profesional(prof_id: int, prof: ProfesionalBase):
         conn.execute(
             """
             UPDATE profesionales
-            SET nombre = ?, especialidad = ?, telefono = ?, turno_trabajo = ?,
-                hora_desde = ?, hora_hasta = ?, dias_trabajo = ?
+            SET nombre = ?, especialidad = ?, telefono = ?,
+                disponibilidad_por_fecha = ?, dias_trabajo = ?
             WHERE id = ?
             """,
             (
                 nombre_limpio,
                 prof.especialidad.strip(),
                 prof.telefono.strip(),
-                prof.turno_trabajo,
-                prof.hora_desde.strip(),
-                prof.hora_hasta.strip(),
+                json.dumps(disp_limpia),
                 json.dumps(dias_limpios),
                 prof_id,
             ),
@@ -372,8 +473,7 @@ def actualizar_profesional(prof_id: int, prof: ProfesionalBase):
 
         fila = conn.execute(
             """
-            SELECT id, nombre, especialidad, telefono, turno_trabajo,
-                   hora_desde, hora_hasta, dias_trabajo
+            SELECT id, nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
             FROM profesionales
             WHERE id = ?
             """,

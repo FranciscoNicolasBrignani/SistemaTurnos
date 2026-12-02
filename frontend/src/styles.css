@@ -716,3 +716,70 @@ button:active {
   color: #ffffff;
   font-weight: 700;
 }
+
+
+.calendario-celda.dia-activo-editor {
+  outline: 3px solid #0f172a;
+  outline-offset: -2px;
+}
+
+.panel-franjas-dia {
+  margin-top: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.panel-franjas-header {
+  margin-bottom: 0.65rem;
+  color: #0f172a;
+}
+
+.lista-franjas-dia {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.fila-franja-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.franja-etiqueta {
+  font-weight: 600;
+  color: #334155;
+  min-width: 72px;
+}
+
+.agregar-franja-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.texto-sin-franjas {
+  margin: 0 0 0.75rem;
+  color: #64748b;
+  font-size: 0.92rem;
+}
+
+.detalle-dia-consulta {
+  margin-top: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  background: #f1f5f9;
+  border-radius: 8px;
+  color: #0f172a;
+}
+
+.prof-disponible-nombre {
+  font-weight: 700;
+  color: #000000;
+}

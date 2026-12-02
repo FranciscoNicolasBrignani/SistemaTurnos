@@ -41,8 +41,6 @@ const AVISOS_TODOS = [
 
 const DURACIONES_MIN = [15, 20, 30, 45, 60, 75, 90, 120] as const;
 
-const TURNOS_TRABAJO = ['Mañana', 'Tarde', 'Ambos'] as const;
-
 const DIAS_SEMANA_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
 
 const MESES_ES = [
@@ -92,7 +90,13 @@ type MedioPago = (typeof MEDIOS_PAGO)[number];
 type EstadoTurno = (typeof ESTADOS)[number];
 type AvisoAlta = (typeof AVISOS_ALTA)[number];
 type AvisoTurno = (typeof AVISOS_TODOS)[number];
-type TurnoTrabajo = (typeof TURNOS_TRABAJO)[number];
+
+interface FranjaHoraria {
+  desde: string;
+  hasta: string;
+}
+
+type DisponibilidadPorFecha = Record<string, FranjaHoraria[]>;
 
 interface Turno {
   id: number;
@@ -115,9 +119,7 @@ interface Profesional {
   nombre: string;
   especialidad: string;
   telefono: string;
-  turno_trabajo: TurnoTrabajo;
-  hora_desde: string;
-  hora_hasta: string;
+  disponibilidad_por_fecha: DisponibilidadPorFecha;
   dias_trabajo: string[];
 }
 
@@ -189,32 +191,29 @@ const formatearMoneda = (monto: number): string => {
   }).format(Number.isFinite(monto) ? monto : 0);
 };
 
-const validarHorarioProfesional = (
-  turnoTrabajo: TurnoTrabajo,
-  horaDesde: string,
-  horaHasta: string
+const formatearFranjasDia = (franjas?: FranjaHoraria[]): string => {
+  if (!franjas || franjas.length === 0) return 'Sin horario asignado';
+  return franjas.map((f) => `${f.desde} a ${f.hasta} hs`).join(' · ');
+};
+
+const validarDisponibilidadPorFecha = (
+  disp: DisponibilidadPorFecha
 ): string | null => {
-  const desdeMin = horaAMinutos(horaDesde);
-  const hastaMin = horaAMinutos(horaHasta);
-
-  if (hastaMin <= desdeMin) {
-    return 'La hora de salida debe ser posterior a la hora de inicio.';
-  }
-
-  if (turnoTrabajo === 'Mañana') {
-    if (desdeMin < 9 * 60 || hastaMin > 13 * 60) {
-      return 'En el turno Mañana el horario de trabajo debe estar entre las 09:00 y las 13:00.';
+  for (const [fechaISO, franjas] of Object.entries(disp)) {
+    if (!franjas || franjas.length === 0) {
+      return `El día ${formatearFecha(fechaISO)} no tiene franjas horarias cargadas.`;
     }
-  } else if (turnoTrabajo === 'Tarde') {
-    if (desdeMin < 13 * 60 || hastaMin > 19 * 60) {
-      return 'En el turno Tarde el horario de trabajo debe estar entre las 13:00 y las 19:00.';
-    }
-  } else {
-    if (desdeMin < 9 * 60 || hastaMin > 19 * 60) {
-      return 'El horario general debe estar entre las 09:00 y las 19:00.';
+    for (const f of franjas) {
+      const dMin = horaAMinutos(f.desde);
+      const hMin = horaAMinutos(f.hasta);
+      if (hMin <= dMin) {
+        return `En el día ${formatearFecha(fechaISO)}, la hora de salida (${f.hasta}) debe ser mayor a la de inicio (${f.desde}).`;
+      }
+      if (dMin < 9 * 60 || hMin > 19 * 60) {
+        return `En el día ${formatearFecha(fechaISO)}, los horarios deben estar entre las 09:00 y las 19:00.`;
+      }
     }
   }
-
   return null;
 };
 
@@ -260,17 +259,25 @@ const validarFechaYHora = (
   }
 
   if (profConfig) {
-    if (
-      profConfig.dias_trabajo.length > 0 &&
-      !profConfig.dias_trabajo.includes(fechaStr)
-    ) {
-      return `${profConfig.nombre} no tiene marcado el día ${formatearFecha(fechaStr)} en su calendario de trabajo.`;
+    const franjasDia = profConfig.disponibilidad_por_fecha?.[fechaStr];
+    const tieneConfiguracion =
+      Object.keys(profConfig.disponibilidad_por_fecha || {}).length > 0 ||
+      profConfig.dias_trabajo.length > 0;
+
+    if (tieneConfiguracion && (!franjasDia || franjasDia.length === 0)) {
+      return `${profConfig.nombre} no tiene horarios asignados para el día ${formatearFecha(fechaStr)}.`;
     }
 
-    const desdeProf = horaAMinutos(profConfig.hora_desde);
-    const hastaProf = horaAMinutos(profConfig.hora_hasta);
-    if (inicioMin < desdeProf || finMin > hastaProf) {
-      return `${profConfig.nombre} trabaja de ${profConfig.hora_desde} a ${profConfig.hora_hasta} hs (${profConfig.turno_trabajo}).`;
+    if (franjasDia && franjasDia.length > 0) {
+      const entraEnAlgunaFranja = franjasDia.some((f) => {
+        const dMin = horaAMinutos(f.desde);
+        const hMin = horaAMinutos(f.hasta);
+        return inicioMin >= dMin && finMin <= hMin;
+      });
+
+      if (!entraEnAlgunaFranja) {
+        return `${profConfig.nombre} el ${formatearFecha(fechaStr)} está disponible de: ${formatearFranjasDia(franjasDia)}.`;
+      }
     }
   }
 
@@ -279,6 +286,7 @@ const validarFechaYHora = (
 
 function App() {
   const hoyDate = useMemo(() => new Date(), []);
+  const hoyISO = useMemo(() => obtenerHoyISO(), []);
 
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [profesionales, setProfesionales] = useState<Profesional[]>([]);
@@ -294,7 +302,7 @@ function App() {
   const [medioPago, setMedioPago] = useState<MedioPago>('Efectivo');
   const [estado, setEstado] = useState<EstadoTurno>('Falta pagar');
   const [aviso, setAviso] = useState<AvisoAlta>('Por confirmar');
-  const [fecha, setFecha] = useState<string>(obtenerHoyISO());
+  const [fecha, setFecha] = useState<string>(hoyISO);
   const [hora, setHora] = useState<string>('09:00');
 
   // Apartado de carga / edición de profesional (oculto por defecto)
@@ -302,10 +310,12 @@ function App() {
   const [profNombre, setProfNombre] = useState('');
   const [profEspecialidad, setProfEspecialidad] = useState('');
   const [profTelefono, setProfTelefono] = useState('');
-  const [profTurno, setProfTurno] = useState<TurnoTrabajo>('Mañana');
-  const [profHoraDesde, setProfHoraDesde] = useState('09:00');
-  const [profHoraHasta, setProfHoraHasta] = useState('13:00');
-  const [profDias, setProfDias] = useState<string[]>([obtenerHoyISO()]);
+  const [dispPorFecha, setDispPorFecha] = useState<DisponibilidadPorFecha>({
+    [hoyISO]: [{ desde: '09:00', hasta: '13:30' }],
+  });
+  const [fechaActivaEdicion, setFechaActivaEdicion] = useState<string>(hoyISO);
+  const [nuevaDesde, setNuevaDesde] = useState('09:00');
+  const [nuevaHasta, setNuevaHasta] = useState('13:00');
   const [editandoProfId, setEditandoProfId] = useState<number | null>(null);
   const [mesCalendario, setMesCalendario] = useState<{ anio: number; mes0: number }>({
     anio: hoyDate.getFullYear(),
@@ -316,13 +326,14 @@ function App() {
   const [profesionalCalendarioId, setProfesionalCalendarioId] = useState<number | null>(
     null
   );
+  const [fechaConsultadaProf, setFechaConsultadaProf] = useState<string | null>(null);
   const [mesVistaProf, setMesVistaProf] = useState<{ anio: number; mes0: number }>({
     anio: hoyDate.getFullYear(),
     mes0: hoyDate.getMonth(),
   });
 
   // Filtros de agenda
-  const [fechaTabla, setFechaTabla] = useState<string>(obtenerHoyISO());
+  const [fechaTabla, setFechaTabla] = useState<string>(hoyISO);
   const [profesionalTabla, setProfesionalTabla] = useState<string>('TODOS');
   const [filtroMedioPago, setFiltroMedioPago] = useState<string>('TODOS');
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
@@ -368,65 +379,204 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [mensajeExito]);
 
-  const profesionalesUnicos = useMemo(() => {
-    const setProfs = new Set<string>();
-    profesionales.forEach((p) => {
-      if (p.nombre?.trim()) setProfs.add(p.nombre.trim());
-    });
+  const profesionalesRegistradosNombres = useMemo(() => {
+    return profesionales
+      .map((p) => p.nombre?.trim())
+      .filter((n): n is string => Boolean(n))
+      .sort((a, b) => a.localeCompare(b, 'es'));
+  }, [profesionales]);
+
+  const profesionalesFiltroUnicos = useMemo(() => {
+    const setProfs = new Set<string>(profesionalesRegistradosNombres);
     turnos.forEach((t) => {
       if (t.profesional?.trim()) setProfs.add(t.profesional.trim());
     });
-    if (profesional.trim()) setProfs.add(profesional.trim());
     return Array.from(setProfs).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [profesionales, turnos, profesional]);
+  }, [profesionalesRegistradosNombres, turnos]);
 
-  const profesionalSeleccionadoObj = useMemo(() => {
-    const limpio = profesional.trim().toLowerCase();
+  const buscarProfesionalRegistrado = (nombreProf: string): Profesional | undefined => {
+    const limpio = nombreProf.trim().toLowerCase();
     if (!limpio) return undefined;
     return profesionales.find((p) => p.nombre.trim().toLowerCase() === limpio);
-  }, [profesionales, profesional]);
+  };
 
-  const manejarCambioTurnoTrabajo = (nuevoTurno: TurnoTrabajo) => {
-    setProfTurno(nuevoTurno);
-    if (nuevoTurno === 'Mañana') {
-      setProfHoraDesde('09:00');
-      setProfHoraHasta('13:00');
-    } else if (nuevoTurno === 'Tarde') {
-      setProfHoraDesde('13:00');
-      setProfHoraHasta('19:00');
+  const validarProfesionalRegistrado = (nombreProf: string): string | null => {
+    if (profesionales.length === 0) {
+      return 'Primero debés cargar un profesional en el sistema para poder agendar un turno.';
+    }
+    if (!nombreProf.trim() || !buscarProfesionalRegistrado(nombreProf)) {
+      return 'No podés agendar un turno sin antes cargar y seleccionar un profesional registrado en el sistema.';
+    }
+    return null;
+  };
+
+  const profesionalSeleccionadoObj = useMemo(
+    () => buscarProfesionalRegistrado(profesional),
+    [profesionales, profesional]
+  );
+
+  const profesionalFiltradoObj = useMemo(() => {
+    if (profesionalTabla === 'TODOS') return undefined;
+    return buscarProfesionalRegistrado(profesionalTabla);
+  }, [profesionales, profesionalTabla]);
+
+  const profesionalDisponibleEnRango = (
+    inicioMin: number,
+    finMin: number
+  ): boolean => {
+    if (profesionalTabla === 'TODOS') return false;
+    if (!profesionalFiltradoObj) return false;
+
+    const franjasDia =
+      profesionalFiltradoObj.disponibilidad_por_fecha?.[fechaTabla];
+    if (!franjasDia || franjasDia.length === 0) return false;
+
+    return franjasDia.some((f) => {
+      const dMin = horaAMinutos(f.desde);
+      const hMin = horaAMinutos(f.hasta);
+      return inicioMin >= dMin && finMin <= hMin;
+    });
+  };
+
+  const renderCeldaProfesionalSlot = (slot: string) => {
+    if (profesionalTabla === 'TODOS') {
+      return <span className="celda-sin-asignar">(sin asignar)</span>;
+    }
+
+    const inicioMin = horaAMinutos(slot);
+    const finMin = inicioMin + 30;
+
+    if (profesionalDisponibleEnRango(inicioMin, finMin)) {
+      return <span className="prof-disponible-nombre">{profesionalTabla}</span>;
+    }
+
+    return <span className="celda-sin-asignar">(sin asignar)</span>;
+  };
+
+  const renderCeldaProfesionalTurno = (turno: Turno) => {
+    if (profesionalTabla === 'TODOS') {
+      return turno.profesional || '(sin asignar)';
+    }
+
+    const inicioMin = horaAMinutos(turno.hora);
+    const finMin = inicioMin + (turno.duracion_minutos || 30);
+
+    if (profesionalDisponibleEnRango(inicioMin, finMin)) {
+      return (
+        <span className="prof-disponible-nombre">
+          {turno.profesional || profesionalTabla}
+        </span>
+      );
+    }
+
+    return <span className="celda-sin-asignar">(sin asignar)</span>;
+  };
+
+  const franjasFechaActiva = useMemo(
+    () => dispPorFecha[fechaActivaEdicion] || [],
+    [dispPorFecha, fechaActivaEdicion]
+  );
+
+  const seleccionarDiaEnEditor = (fechaISO: string) => {
+    setFechaActivaEdicion(fechaISO);
+    const franjasExistentes = dispPorFecha[fechaISO];
+    if (franjasExistentes && franjasExistentes.length > 0) {
+      const ultima = franjasExistentes[franjasExistentes.length - 1];
+      setNuevaDesde(ultima.hasta);
+      setNuevaHasta('19:00');
     } else {
-      setProfHoraDesde('09:00');
-      setProfHoraHasta('19:00');
+      setNuevaDesde('09:00');
+      setNuevaHasta('13:30');
     }
   };
 
-  const toggleDiaCalendario = (fechaISO: string) => {
-    setProfDias((prev) =>
-      prev.includes(fechaISO)
-        ? prev.filter((d) => d !== fechaISO)
-        : [...prev, fechaISO].sort()
-    );
+  const agregarFranjaAFechaActiva = () => {
+    setMensajeError(null);
+    const dMin = horaAMinutos(nuevaDesde);
+    const hMin = horaAMinutos(nuevaHasta);
+
+    if (hMin <= dMin) {
+      setMensajeError('La hora de salida debe ser posterior a la hora de inicio.');
+      return;
+    }
+    if (dMin < 9 * 60 || hMin > 19 * 60) {
+      setMensajeError('El horario debe estar entre las 09:00 y las 19:00.');
+      return;
+    }
+
+    setDispPorFecha((prev) => {
+      const actual = prev[fechaActivaEdicion] || [];
+      const combinadas = [...actual, { desde: nuevaDesde, hasta: nuevaHasta }].sort(
+        (a, b) => horaAMinutos(a.desde) - horaAMinutos(b.desde)
+      );
+      return {
+        ...prev,
+        [fechaActivaEdicion]: combinadas,
+      };
+    });
+  };
+
+  const actualizarFranjaEnFecha = (
+    fechaISO: string,
+    indice: number,
+    campo: 'desde' | 'hasta',
+    valorHora: string
+  ) => {
+    setDispPorFecha((prev) => {
+      const actual = [...(prev[fechaISO] || [])];
+      if (!actual[indice]) return prev;
+      actual[indice] = { ...actual[indice], [campo]: valorHora };
+      return {
+        ...prev,
+        [fechaISO]: actual,
+      };
+    });
+  };
+
+  const eliminarFranjaDeFecha = (fechaISO: string, indice: number) => {
+    setDispPorFecha((prev) => {
+      const actual = [...(prev[fechaISO] || [])];
+      actual.splice(indice, 1);
+      const copia = { ...prev };
+      if (actual.length === 0) {
+        delete copia[fechaISO];
+      } else {
+        copia[fechaISO] = actual;
+      }
+      return copia;
+    });
   };
 
   const seleccionarHabilesDelMes = () => {
     const { anio, mes0 } = mesCalendario;
-    const totalDias = new Date(anio, mes0 + 1, 0).getDate();
-    const habiles: string[] = [];
-
-    for (let dia = 1; dia <= totalDias; dia++) {
-      const d = new Date(anio, mes0, dia);
-      const diaSemana = d.getDay();
-      if (diaSemana >= 1 && diaSemana <= 5) {
-        habiles.push(construirFechaISO(anio, mes0, dia));
+    setDispPorFecha((prev) => {
+      const copia = { ...prev };
+      const totalDias = new Date(anio, mes0 + 1, 0).getDate();
+      for (let dia = 1; dia <= totalDias; dia++) {
+        const d = new Date(anio, mes0, dia);
+        const diaSemana = d.getDay();
+        if (diaSemana >= 1 && diaSemana <= 5) {
+          const fISO = construirFechaISO(anio, mes0, dia);
+          if (!copia[fISO] || copia[fISO].length === 0) {
+            copia[fISO] = [{ desde: '09:00', hasta: '13:30' }];
+          }
+        }
       }
-    }
-
-    setProfDias((prev) => Array.from(new Set([...prev, ...habiles])).sort());
+      return copia;
+    });
   };
 
   const limpiarDiasDelMes = () => {
     const prefijoMes = `${mesCalendario.anio}-${String(mesCalendario.mes0 + 1).padStart(2, '0')}-`;
-    setProfDias((prev) => prev.filter((d) => !d.startsWith(prefijoMes)));
+    setDispPorFecha((prev) => {
+      const copia: DisponibilidadPorFecha = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefijoMes)) {
+          copia[k] = v;
+        }
+      }
+      return copia;
+    });
   };
 
   const cambiarMesCalendario = (delta: number) => {
@@ -441,10 +591,10 @@ function App() {
     setProfNombre('');
     setProfEspecialidad('');
     setProfTelefono('');
-    setProfTurno('Mañana');
-    setProfHoraDesde('09:00');
-    setProfHoraHasta('13:00');
-    setProfDias([obtenerHoyISO()]);
+    setDispPorFecha({ [hoyISO]: [{ desde: '09:00', hasta: '13:30' }] });
+    setFechaActivaEdicion(hoyISO);
+    setNuevaDesde('09:00');
+    setNuevaHasta('13:30');
   };
 
   const empezarEditarProfesional = (prof: Profesional) => {
@@ -455,17 +605,31 @@ function App() {
     setProfNombre(prof.nombre);
     setProfEspecialidad(prof.especialidad || '');
     setProfTelefono(prof.telefono || '');
-    setProfTurno(prof.turno_trabajo || 'Mañana');
-    setProfHoraDesde(prof.hora_desde || '09:00');
-    setProfHoraHasta(prof.hora_hasta || '13:00');
-    setProfDias(prof.dias_trabajo || []);
 
-    if (prof.dias_trabajo && prof.dias_trabajo.length > 0) {
-      const [a, m] = prof.dias_trabajo[0].split('-').map(Number);
-      if (a && m) {
-        setMesCalendario({ anio: a, mes0: m - 1 });
+    const mapaInicial: DisponibilidadPorFecha = {};
+    if (
+      prof.disponibilidad_por_fecha &&
+      Object.keys(prof.disponibilidad_por_fecha).length > 0
+    ) {
+      for (const [f, franjas] of Object.entries(prof.disponibilidad_por_fecha)) {
+        mapaInicial[f] = [...franjas];
+      }
+    } else if (prof.dias_trabajo && prof.dias_trabajo.length > 0) {
+      for (const f of prof.dias_trabajo) {
+        mapaInicial[f] = [{ desde: '09:00', hasta: '13:30' }];
       }
     }
+
+    setDispPorFecha(mapaInicial);
+    const fechasOrdenadas = Object.keys(mapaInicial).sort();
+    const primeraFecha = fechasOrdenadas[0] || hoyISO;
+    setFechaActivaEdicion(primeraFecha);
+
+    const [a, m] = primeraFecha.split('-').map(Number);
+    if (a && m) {
+      setMesCalendario({ anio: a, mes0: m - 1 });
+    }
+
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -479,24 +643,20 @@ function App() {
       return;
     }
 
-    const errorHorario = validarHorarioProfesional(
-      profTurno,
-      profHoraDesde,
-      profHoraHasta
-    );
-    if (errorHorario) {
-      setMensajeError(errorHorario);
+    const errorDisp = validarDisponibilidadPorFecha(dispPorFecha);
+    if (errorDisp) {
+      setMensajeError(errorDisp);
       return;
     }
+
+    const diasOrdenados = Object.keys(dispPorFecha).sort();
 
     const payload = {
       nombre: profNombre.trim(),
       especialidad: profEspecialidad.trim(),
       telefono: profTelefono.trim(),
-      turno_trabajo: profTurno,
-      hora_desde: profHoraDesde,
-      hora_hasta: profHoraHasta,
-      dias_trabajo: profDias,
+      disponibilidad_por_fecha: dispPorFecha,
+      dias_trabajo: diasOrdenados,
     };
 
     const url = editandoProfId
@@ -514,12 +674,9 @@ function App() {
       if (response.ok) {
         const guardado: Profesional = await response.json();
         setProfesional(guardado.nombre);
-        if (guardado.hora_desde) {
-          setHora(guardado.hora_desde);
-        }
         setMensajeExito(
           editandoProfId
-            ? 'Datos y disponibilidad del profesional actualizados.'
+            ? 'Datos y horarios por día del profesional actualizados.'
             : 'Profesional guardado correctamente.'
         );
         limpiarFormularioProfesional();
@@ -549,6 +706,7 @@ function App() {
         }
         if (profesionalCalendarioId === id) {
           setProfesionalCalendarioId(null);
+          setFechaConsultadaProf(null);
         }
         setMensajeExito('Profesional eliminado.');
         obtenerProfesionales();
@@ -607,12 +765,17 @@ function App() {
   const abrirCalendarioProfesional = (prof: Profesional) => {
     if (profesionalCalendarioId === prof.id) {
       setProfesionalCalendarioId(null);
+      setFechaConsultadaProf(null);
       return;
     }
 
     setProfesionalCalendarioId(prof.id);
-    if (prof.dias_trabajo && prof.dias_trabajo.length > 0) {
-      const [a, m] = prof.dias_trabajo[0].split('-').map(Number);
+    const fechasDisp = Object.keys(prof.disponibilidad_por_fecha || {}).sort();
+    const primera = fechasDisp[0] || prof.dias_trabajo[0] || null;
+    setFechaConsultadaProf(primera);
+
+    if (primera) {
+      const [a, m] = primera.split('-').map(Number);
       if (a && m) {
         setMesVistaProf({ anio: a, mes0: m - 1 });
         return;
@@ -684,12 +847,14 @@ function App() {
     setMensajeError(null);
     setMensajeExito(null);
 
+    const errorProf = validarProfesionalRegistrado(turnoEditando.profesional);
+    if (errorProf) {
+      setMensajeError(errorProf);
+      return;
+    }
+
     const dur = Number(turnoEditando.duracion_minutos) || 30;
-    const profObj = profesionales.find(
-      (p) =>
-        p.nombre.trim().toLowerCase() ===
-        turnoEditando.profesional.trim().toLowerCase()
-    );
+    const profObj = buscarProfesionalRegistrado(turnoEditando.profesional);
     const errorValidacion = validarFechaYHora(
       turnoEditando.fecha,
       turnoEditando.hora,
@@ -707,7 +872,7 @@ function App() {
       fecha: turnoEditando.fecha,
       hora: turnoEditando.hora,
       duracion_minutos: dur,
-      profesional: turnoEditando.profesional,
+      profesional: profObj ? profObj.nombre : turnoEditando.profesional.trim(),
       prestacion: turnoEditando.prestacion,
       valor: Number(turnoEditando.valor) || 0,
       pago_profesional: Number(turnoEditando.pago_profesional) || 0,
@@ -753,7 +918,10 @@ function App() {
     setFecha(fechaTabla);
     setHora(slotHora);
     if (profesionalTabla !== 'TODOS') {
-      setProfesional(profesionalTabla);
+      const profValido = buscarProfesionalRegistrado(profesionalTabla);
+      if (profValido) {
+        setProfesional(profValido.nombre);
+      }
     }
     setMensajeError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -763,6 +931,12 @@ function App() {
     e.preventDefault();
     setMensajeError(null);
     setMensajeExito(null);
+
+    const errorProf = validarProfesionalRegistrado(profesional);
+    if (errorProf) {
+      setMensajeError(errorProf);
+      return;
+    }
 
     const dur = Number(duracionMinutos) || 30;
     const errorValidacion = validarFechaYHora(
@@ -782,7 +956,9 @@ function App() {
       fecha,
       hora,
       duracion_minutos: dur,
-      profesional,
+      profesional: profesionalSeleccionadoObj
+        ? profesionalSeleccionadoObj.nombre
+        : profesional.trim(),
       prestacion,
       valor: Number(valor) || 0,
       pago_profesional: Number(pagoProfesional) || 0,
@@ -802,7 +978,6 @@ function App() {
         setFechaTabla(fecha);
         setNombre('');
         setTelefono('');
-        setHora(profesionalSeleccionadoObj?.hora_desde || '09:00');
         setDuracionMinutos(30);
         setPrestacion('');
         setValor('');
@@ -964,7 +1139,7 @@ function App() {
                     key={fila.key}
                     className={`fila-ocupada fila-estado-${slugClase(turno.estado)}`}
                   >
-                    <td>{turno.profesional || '(sin asignar)'}</td>
+                    <td>{renderCeldaProfesionalTurno(turno)}</td>
                     <td className="celda-horario">
                       {formatearRangoHorario(turno.hora, turno.duracion_minutos)}
                     </td>
@@ -1016,11 +1191,7 @@ function App() {
               if (ocupadoReal) {
                 return (
                   <tr key={fila.key} className="fila-ocupada">
-                    <td>
-                      {profesionalTabla === 'TODOS'
-                        ? '(sin asignar)'
-                        : profesionalTabla}
-                    </td>
+                    <td>{renderCeldaProfesionalSlot(slot)}</td>
                     <td className="celda-horario">{slot} hs</td>
                     <td colSpan={5} className="celda-vacia-filtro">
                       Ocupado (no coincide con los filtros activos)
@@ -1031,11 +1202,7 @@ function App() {
 
               return (
                 <tr key={fila.key} className="fila-libre">
-                  <td className="celda-sin-asignar">
-                    {profesionalTabla === 'TODOS'
-                      ? '(sin asignar)'
-                      : profesionalTabla}
-                  </td>
+                  <td>{renderCeldaProfesionalSlot(slot)}</td>
                   <td className="celda-horario">{slot} hs</td>
                   <td colSpan={4} className="celda-libre-texto">
                     <span className="badge badge-libre">Disponible</span>
@@ -1087,7 +1254,7 @@ function App() {
           <div className="seccion-turnos-header">
             <h2>
               {editandoProfId
-                ? 'Editar profesional y disponibilidad'
+                ? 'Editar profesional y horarios por día'
                 : 'Cargar un nuevo profesional'}
             </h2>
           </div>
@@ -1127,49 +1294,11 @@ function App() {
               />
             </div>
 
-            <div className="campo">
-              <label htmlFor="profTurno">Turno de trabajo</label>
-              <select
-                id="profTurno"
-                value={profTurno}
-                onChange={(e) =>
-                  manejarCambioTurnoTrabajo(e.target.value as TurnoTrabajo)
-                }
-              >
-                {TURNOS_TRABAJO.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="campo">
-              <label htmlFor="profHoraDesde">Horario desde</label>
-              <input
-                id="profHoraDesde"
-                type="time"
-                value={profHoraDesde}
-                onChange={(e) => setProfHoraDesde(e.target.value)}
-                required
-              />
-            </div>
-
-            <div className="campo">
-              <label htmlFor="profHoraHasta">Horario hasta</label>
-              <input
-                id="profHoraHasta"
-                type="time"
-                value={profHoraHasta}
-                onChange={(e) => setProfHoraHasta(e.target.value)}
-                required
-              />
-            </div>
-
             <div className="calendario-contenedor">
               <div className="calendario-top">
                 <span className="calendario-titulo">
-                  Días que trabaja ({profDias.length} día(s) seleccionado(s))
+                  Elegí un día en el calendario ({Object.keys(dispPorFecha).length}{' '}
+                  día(s) con horario)
                 </span>
                 <div className="calendario-controles">
                   <button
@@ -1220,20 +1349,102 @@ function App() {
                     return <div key={`vacio-${idx}`} className="calendario-celda vacia" />;
                   }
 
-                  const seleccionado = profDias.includes(celda.fechaISO);
+                  const tieneHorario = Boolean(
+                    dispPorFecha[celda.fechaISO] &&
+                      dispPorFecha[celda.fechaISO].length > 0
+                  );
+                  const esDiaActivo = fechaActivaEdicion === celda.fechaISO;
+
                   return (
                     <button
                       key={celda.fechaISO}
                       type="button"
                       className={`calendario-celda dia-btn ${
-                        seleccionado ? 'seleccionado' : ''
-                      }`}
-                      onClick={() => toggleDiaCalendario(celda.fechaISO!)}
+                        tieneHorario ? 'seleccionado' : ''
+                      } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
+                      onClick={() => seleccionarDiaEnEditor(celda.fechaISO!)}
                     >
                       {celda.dia}
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="panel-franjas-dia">
+                <div className="panel-franjas-header">
+                  <strong>
+                    Horarios del día {formatearFecha(fechaActivaEdicion)}
+                  </strong>
+                </div>
+
+                {franjasFechaActiva.length > 0 ? (
+                  <div className="lista-franjas-dia">
+                    {franjasFechaActiva.map((franja, i) => (
+                      <div key={`${fechaActivaEdicion}-${i}`} className="fila-franja-item">
+                        <span className="franja-etiqueta">Bloque {i + 1}:</span>
+                        <input
+                          type="time"
+                          value={franja.desde}
+                          onChange={(e) =>
+                            actualizarFranjaEnFecha(
+                              fechaActivaEdicion,
+                              i,
+                              'desde',
+                              e.target.value
+                            )
+                          }
+                        />
+                        <span>a</span>
+                        <input
+                          type="time"
+                          value={franja.hasta}
+                          onChange={(e) =>
+                            actualizarFranjaEnFecha(
+                              fechaActivaEdicion,
+                              i,
+                              'hasta',
+                              e.target.value
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="btn-eliminar btn-sm"
+                          onClick={() => eliminarFranjaDeFecha(fechaActivaEdicion, i)}
+                        >
+                          Quitar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="texto-sin-franjas">
+                    Este día todavía no tiene horarios. Agregá uno abajo (por ejemplo
+                    09:00 a 13:30 o 13:30 a 14:00).
+                  </p>
+                )}
+
+                <div className="agregar-franja-barra">
+                  <label>Desde:</label>
+                  <input
+                    type="time"
+                    value={nuevaDesde}
+                    onChange={(e) => setNuevaDesde(e.target.value)}
+                  />
+                  <label>Hasta:</label>
+                  <input
+                    type="time"
+                    value={nuevaHasta}
+                    onChange={(e) => setNuevaHasta(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-sm btn-agendar-slot"
+                    onClick={agregarFranjaAFechaActiva}
+                  >
+                    + Agregar horario a este día
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1291,8 +1502,9 @@ function App() {
             type="date"
             value={fecha}
             onChange={(e) => {
-              setFecha(e.target.value);
-              setFechaTabla(e.target.value);
+              const nuevaFecha = e.target.value;
+              setFecha(nuevaFecha);
+              setFechaTabla(nuevaFecha);
               if (mensajeError) setMensajeError(null);
             }}
             required
@@ -1315,38 +1527,44 @@ function App() {
 
         <div className="campo">
           <label htmlFor="profesional">Profesional</label>
-          <input
+          <select
             id="profesional"
-            type="text"
-            list="lista-profesionales"
-            placeholder="Seleccioná o escribí un profesional"
             value={profesional}
             onChange={(e) => {
-              const valorProf = e.target.value;
-              setProfesional(valorProf);
-              const encontrado = profesionales.find(
-                (p) =>
-                  p.nombre.trim().toLowerCase() === valorProf.trim().toLowerCase()
-              );
-              if (encontrado?.hora_desde) {
-                setHora(encontrado.hora_desde);
-              }
+              setProfesional(e.target.value);
               if (mensajeError) setMensajeError(null);
             }}
+            disabled={profesionalesRegistradosNombres.length === 0}
             required
-          />
-          <datalist id="lista-profesionales">
-            {profesionalesUnicos.map((prof) => (
-              <option key={prof} value={prof} />
-            ))}
-          </datalist>
-          {profesionalSeleccionadoObj && (
+          >
+            {profesionalesRegistradosNombres.length === 0 ? (
+              <option value="">
+                Primero cargá un profesional en el sistema
+              </option>
+            ) : (
+              <>
+                <option value="">Seleccioná un profesional registrado</option>
+                {profesionalesRegistradosNombres.map((prof) => (
+                  <option key={prof} value={prof}>
+                    {prof}
+                  </option>
+                ))}
+              </>
+            )}
+          </select>
+          {profesionalesRegistradosNombres.length === 0 ? (
             <small className="ayuda-disponibilidad">
-              Turno {profesionalSeleccionadoObj.turno_trabajo} (
-              {profesionalSeleccionadoObj.hora_desde} a{' '}
-              {profesionalSeleccionadoObj.hora_hasta} hs) ·{' '}
-              {profesionalSeleccionadoObj.dias_trabajo.length} día(s) cargados
+              Usá el botón &ldquo;+ Cargar un nuevo profesional&rdquo; arriba para darlo de alta.
             </small>
+          ) : (
+            profesionalSeleccionadoObj && (
+              <small className="ayuda-disponibilidad">
+                {formatearFecha(fecha)}:{' '}
+                {formatearFranjasDia(
+                  profesionalSeleccionadoObj.disponibilidad_por_fecha?.[fecha]
+                )}
+              </small>
+            )
           )}
         </div>
 
@@ -1459,7 +1677,11 @@ function App() {
           <span className="badge badge-duracion">{duracionMinutos} min</span>
         </div>
 
-        <button type="submit" className="btn_reservar">
+        <button
+          type="submit"
+          className="btn_reservar"
+          disabled={profesionalesRegistradosNombres.length === 0}
+        >
           Reservar Turno
         </button>
       </form>
@@ -1502,7 +1724,7 @@ function App() {
             onChange={(e) => setProfesionalTabla(e.target.value)}
           >
             <option value="TODOS">Todos los profesionales</option>
-            {profesionalesUnicos.map((prof) => (
+            {profesionalesFiltroUnicos.map((prof) => (
               <option key={prof} value={prof}>
                 {prof}
               </option>
@@ -1597,50 +1819,49 @@ function App() {
                 <tr>
                   <th>Profesional</th>
                   <th>Especialidad</th>
-                  <th>Turno</th>
-                  <th>Horario</th>
+                  <th>Teléfono</th>
                   <th>Días asignados</th>
                   <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {profesionales.map((p) => (
-                  <tr key={p.id}>
-                    <td className="celda-paciente">{p.nombre}</td>
-                    <td>{p.especialidad || '-'}</td>
-                    <td>{p.turno_trabajo}</td>
-                    <td className="celda-horario">
-                      {p.hora_desde} - {p.hora_hasta} hs
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn-sm btn-ver-calendario"
-                        onClick={() => abrirCalendarioProfesional(p)}
-                      >
-                        {profesionalCalendarioId === p.id
-                          ? 'Ocultar calendario'
-                          : 'Ver calendario'}
-                      </button>
-                    </td>
-                    <td className="celda-acciones">
-                      <button
-                        type="button"
-                        className="btn-editar btn-sm"
-                        onClick={() => empezarEditarProfesional(p)}
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-eliminar btn-sm"
-                        onClick={() => eliminarProfesional(p.id)}
-                      >
-                        Eliminar
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {profesionales.map((p) => {
+                  const cantDias = Object.keys(p.disponibilidad_por_fecha || {}).length;
+                  return (
+                    <tr key={p.id}>
+                      <td className="celda-paciente">{p.nombre}</td>
+                      <td>{p.especialidad || '-'}</td>
+                      <td>{p.telefono || '-'}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn-sm btn-ver-calendario"
+                          onClick={() => abrirCalendarioProfesional(p)}
+                        >
+                          {profesionalCalendarioId === p.id
+                            ? 'Ocultar calendario'
+                            : `Ver calendario (${cantDias})`}
+                        </button>
+                      </td>
+                      <td className="celda-acciones">
+                        <button
+                          type="button"
+                          className="btn-editar btn-sm"
+                          onClick={() => empezarEditarProfesional(p)}
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-eliminar btn-sm"
+                          onClick={() => eliminarProfesional(p.id)}
+                        >
+                          Eliminar
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1650,10 +1871,7 @@ function App() {
               <div className="calendario-top">
                 <span className="calendario-titulo">
                   Días de trabajo de{' '}
-                  <strong>{profesionalViendoCalendario.nombre}</strong> (
-                  {profesionalViendoCalendario.turno_trabajo} ·{' '}
-                  {profesionalViendoCalendario.hora_desde} a{' '}
-                  {profesionalViendoCalendario.hora_hasta} hs)
+                  <strong>{profesionalViendoCalendario.nombre}</strong>
                 </span>
                 <div className="calendario-controles">
                   <button
@@ -1687,7 +1905,10 @@ function App() {
                 <button
                   type="button"
                   className="btn-sm btn-limpiar-filtros"
-                  onClick={() => setProfesionalCalendarioId(null)}
+                  onClick={() => {
+                    setProfesionalCalendarioId(null);
+                    setFechaConsultadaProf(null);
+                  }}
                 >
                   Cerrar
                 </button>
@@ -1710,23 +1931,38 @@ function App() {
                     );
                   }
 
-                  const trabajaEseDia =
-                    profesionalViendoCalendario.dias_trabajo.includes(
+                  const franjasDia =
+                    profesionalViendoCalendario.disponibilidad_por_fecha?.[
                       celda.fechaISO
-                    );
+                    ];
+                  const trabajaEseDia = Boolean(franjasDia && franjasDia.length > 0);
+                  const esSeleccionado = fechaConsultadaProf === celda.fechaISO;
 
                   return (
-                    <div
+                    <button
                       key={celda.fechaISO}
+                      type="button"
                       className={`calendario-celda dia-lectura ${
                         trabajaEseDia ? 'dia-trabaja-verde' : ''
-                      }`}
+                      } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
+                      onClick={() => setFechaConsultadaProf(celda.fechaISO!)}
                     >
                       {celda.dia}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
+
+              {fechaConsultadaProf && (
+                <div className="detalle-dia-consulta">
+                  <strong>{formatearFecha(fechaConsultadaProf)}:</strong>{' '}
+                  {formatearFranjasDia(
+                    profesionalViendoCalendario.disponibilidad_por_fecha?.[
+                      fechaConsultadaProf
+                    ]
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1808,14 +2044,24 @@ function App() {
               </div>
               <div className="modal-campo">
                 <label>Profesional</label>
-                <input
-                  type="text"
+                <select
                   value={turnoEditando.profesional}
-                  onChange={(e) =>
-                    setTurnoEditando({ ...turnoEditando, profesional: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setTurnoEditando({
+                      ...turnoEditando,
+                      profesional: e.target.value,
+                    });
+                    if (mensajeError) setMensajeError(null);
+                  }}
                   required
-                />
+                >
+                  <option value="">Seleccioná un profesional registrado</option>
+                  {profesionalesRegistradosNombres.map((prof) => (
+                    <option key={prof} value={prof}>
+                      {prof}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="modal-campo">
                 <label>Asunto (prestación)</label>
