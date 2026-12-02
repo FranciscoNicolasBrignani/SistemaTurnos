@@ -318,6 +318,11 @@ function App() {
   const [observaciones, setObservaciones] = useState('');
   const [fecha, setFecha] = useState<string>(hoyISO);
   const [hora, setHora] = useState<string>('09:00');
+  const [dni, setDni] = useState('');
+  const [tieneObraSocial, setTieneObraSocial] = useState(false);
+  const [obraSocial, setObraSocial] = useState('');
+  const [plan, setPlan] = useState('');
+  const [nroAfiliado, setNroAfiliado] = useState('');
 
   // Apartado de carga / edición de profesional (oculto por defecto)
   const [mostrarFormProfesional, setMostrarFormProfesional] = useState(false);
@@ -1011,6 +1016,11 @@ function App() {
       estado,
       aviso,
       observaciones: observaciones.trim(),
+      dni,
+      tiene_obra_social: tieneObraSocial,
+  obra_social: tieneObraSocial ? obraSocial.trim() || null : null,
+  plan: tieneObraSocial ? plan.trim() || null : null,
+  nro_afiliado: tieneObraSocial ? nroAfiliado.trim() || null : null,
     };
 
     try {
@@ -1035,6 +1045,11 @@ function App() {
         setMensajeError(null);
         setMensajeExito('Turno agendado correctamente.');
         obtenerTurnos();
+        setDni('');
+        setTieneObraSocial(false);
+        setObraSocial('');
+        setPlan('');
+        setNroAfiliado('');
       } else {
         const errData = await response.json().catch(() => null);
         setMensajeError(errData?.detail || 'No se pudo agendar el turno.');
@@ -1722,6 +1737,78 @@ function App() {
             ))}
           </select>
         </div>
+
+        <div className="campo">
+  <label htmlFor="dni">DNI</label>
+  <input
+    id="dni"
+    type="text"
+    placeholder="Ej: 35123456"
+    value={dni}
+    onChange={(e) => setDni(e.target.value)}
+    required
+  />
+</div>
+
+<div className="campo campo-checkbox">
+  <label htmlFor="tieneObraSocial">
+    <input
+      id="tieneObraSocial"
+      type="checkbox"
+      checked={tieneObraSocial}
+      onChange={(e) => {
+        const checked = e.target.checked;
+        setTieneObraSocial(checked);
+        if (!checked) {
+          setObraSocial('');
+          setPlan('');
+          setNroAfiliado('');
+        }
+      }}
+    />
+    Tiene obra social
+  </label>
+</div>
+
+{tieneObraSocial && (
+  <>
+    <div className="campo">
+      <label htmlFor="obraSocial">Nombre de la obra social</label>
+      <input
+        id="obraSocial"
+        type="text"
+        placeholder="Ej: OSDE"
+        value={obraSocial}
+        onChange={(e) => setObraSocial(e.target.value)}
+        required
+      />
+    </div>
+
+    <div className="campo">
+      <label htmlFor="plan">Plan</label>
+      <input
+        id="plan"
+        type="text"
+        placeholder="Ej: 210"
+        value={plan}
+        onChange={(e) => setPlan(e.target.value)}
+        required
+      />
+    </div>
+
+    <div className="campo">
+      <label htmlFor="nroAfiliado">N° de afiliado</label>
+      <input
+        id="nroAfiliado"
+        type="text"
+        placeholder="Ej: 123456789/01"
+        value={nroAfiliado}
+        onChange={(e) => setNroAfiliado(e.target.value)}
+        required
+      />
+    </div>
+  </>
+)}
 
         <div className="campo campo-observaciones">
           <label htmlFor="observaciones">Observaciones</label>

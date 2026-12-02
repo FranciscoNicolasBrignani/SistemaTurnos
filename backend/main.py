@@ -49,6 +49,7 @@ class FranjaHoraria(BaseModel):
 class TurnoCrear(BaseModel):
     nombre: str
     telefono: str
+    dni: str = ""
     fecha: str
     hora: str
     duracion_minutos: int = Field(default=30, ge=5, le=360)
@@ -59,12 +60,17 @@ class TurnoCrear(BaseModel):
     medio_pago: MedioPago = "Efectivo"
     estado: EstadoTurno = "Falta pagar"
     aviso: AvisoAlta = "Por confirmar"
+    tiene_obra_social: bool = False
+    obra_social: Optional[str] = None
+    plan: Optional[str] = None
+    nro_afiliado: Optional[str] = None
     observaciones: str = ""
 
 
 class TurnoActualizar(BaseModel):
     nombre: str
     telefono: str
+    dni: str = ""
     fecha: str
     hora: str
     duracion_minutos: int = Field(default=30, ge=5, le=360)
@@ -75,6 +81,10 @@ class TurnoActualizar(BaseModel):
     medio_pago: MedioPago = "Efectivo"
     estado: EstadoTurno = "Falta pagar"
     aviso: Optional[AvisoTurno] = "Por confirmar"
+    tiene_obra_social: bool = False
+    obra_social: Optional[str] = None
+    plan: Optional[str] = None
+    nro_afiliado: Optional[str] = None
     observaciones: str = ""
 
 
@@ -110,6 +120,7 @@ def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nombre TEXT NOT NULL,
                 telefono TEXT NOT NULL,
+                dni TEXT NOT NULL DEFAULT '',
                 fecha TEXT NOT NULL,
                 hora TEXT NOT NULL,
                 duracion_minutos INTEGER NOT NULL DEFAULT 30,
@@ -120,6 +131,10 @@ def init_db():
                 medio_pago TEXT NOT NULL DEFAULT 'Efectivo',
                 estado TEXT NOT NULL DEFAULT 'Falta pagar',
                 aviso TEXT NOT NULL DEFAULT 'Por confirmar',
+                tiene_obra_social INTEGER NOT NULL DEFAULT 0,
+                obra_social TEXT,
+                plan TEXT,
+                nro_afiliado TEXT,
                 observaciones TEXT NOT NULL DEFAULT ''
             )
             """
@@ -142,6 +157,7 @@ def init_db():
             fila["name"] for fila in conn.execute("PRAGMA table_info(turnos)").fetchall()
         }
         migraciones_turnos = {
+            "dni": "ALTER TABLE turnos ADD COLUMN dni TEXT NOT NULL DEFAULT ''",
             "duracion_minutos": "ALTER TABLE turnos ADD COLUMN duracion_minutos INTEGER NOT NULL DEFAULT 30",
             "profesional": "ALTER TABLE turnos ADD COLUMN profesional TEXT NOT NULL DEFAULT ''",
             "prestacion": "ALTER TABLE turnos ADD COLUMN prestacion TEXT NOT NULL DEFAULT ''",
@@ -150,6 +166,10 @@ def init_db():
             "medio_pago": "ALTER TABLE turnos ADD COLUMN medio_pago TEXT NOT NULL DEFAULT 'Efectivo'",
             "estado": "ALTER TABLE turnos ADD COLUMN estado TEXT NOT NULL DEFAULT 'Falta pagar'",
             "aviso": "ALTER TABLE turnos ADD COLUMN aviso TEXT NOT NULL DEFAULT 'Por confirmar'",
+            "tiene_obra_social": "ALTER TABLE turnos ADD COLUMN tiene_obra_social INTEGER NOT NULL DEFAULT 0",
+            "obra_social": "ALTER TABLE turnos ADD COLUMN obra_social TEXT",
+            "plan": "ALTER TABLE turnos ADD COLUMN plan TEXT",
+            "nro_afiliado": "ALTER TABLE turnos ADD COLUMN nro_afiliado TEXT",
             "observaciones": "ALTER TABLE turnos ADD COLUMN observaciones TEXT NOT NULL DEFAULT ''",
         }
         for col, sql in migraciones_turnos.items():
@@ -166,6 +186,20 @@ def init_db():
             )
 
         conn.commit()
+
+
+def normalizar_obra_social(
+    tiene_os: bool,
+    obra_social: Optional[str],
+    plan: Optional[str],
+    nro_afiliado: Optional[str],
+) -> tuple[int, Optional[str], Optional[str], Optional[str]]:
+    if not tiene_os:
+        return 0, None, None, None
+    os_limpia = (obra_social or "").strip() or None
+    plan_limpio = (plan or "").strip() or None
+    afiliado_limpio = (nro_afiliado or "").strip() or None
+    return 1, os_limpia, plan_limpio, afiliado_limpio
 
 
 def hora_a_minutos(hora_str: str) -> int:
@@ -501,9 +535,9 @@ def listar_turnos():
     with get_db() as conn:
         filas = conn.execute(
             """
-            SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
+            SELECT id, nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
                    prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                   observaciones
+                   tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
             FROM turnos
             ORDER BY fecha ASC, hora ASC
             """
@@ -522,18 +556,26 @@ def crear_turno(turno: TurnoCrear):
             profesional=turno.profesional,
         )
 
+        tiene_os_int, os_limpia, plan_limpio, afiliado_limpio = normalizar_obra_social(
+            turno.tiene_obra_social,
+            turno.obra_social,
+            turno.plan,
+            turno.nro_afiliado,
+        )
+
         cursor = conn.execute(
             """
             INSERT INTO turnos (
-                nombre, telefono, fecha, hora, duracion_minutos, profesional,
+                nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
                 prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                observaciones
+                tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 turno.nombre.strip(),
                 turno.telefono.strip(),
+                turno.dni.strip(),
                 turno.fecha.strip(),
                 turno.hora.strip(),
                 turno.duracion_minutos,
@@ -544,6 +586,10 @@ def crear_turno(turno: TurnoCrear):
                 turno.medio_pago,
                 turno.estado,
                 turno.aviso,
+                tiene_os_int,
+                os_limpia,
+                plan_limpio,
+                afiliado_limpio,
                 turno.observaciones.strip(),
             ),
         )
@@ -551,9 +597,9 @@ def crear_turno(turno: TurnoCrear):
         nuevo_id = cursor.lastrowid
         fila = conn.execute(
             """
-            SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
+            SELECT id, nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
                    prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                   observaciones
+                   tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
             FROM turnos
             WHERE id = ?
             """,
@@ -580,17 +626,27 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
             excluir_id=turno_id,
         )
 
+        tiene_os_int, os_limpia, plan_limpio, afiliado_limpio = normalizar_obra_social(
+            turno.tiene_obra_social,
+            turno.obra_social,
+            turno.plan,
+            turno.nro_afiliado,
+        )
+
         conn.execute(
             """
             UPDATE turnos
-            SET nombre = ?, telefono = ?, fecha = ?, hora = ?, duracion_minutos = ?,
-                profesional = ?, prestacion = ?, valor = ?, pago_profesional = ?,
-                medio_pago = ?, estado = ?, aviso = ?, observaciones = ?
+            SET nombre = ?, telefono = ?, dni = ?, fecha = ?, hora = ?,
+                duracion_minutos = ?, profesional = ?, prestacion = ?, valor = ?,
+                pago_profesional = ?, medio_pago = ?, estado = ?, aviso = ?,
+                tiene_obra_social = ?, obra_social = ?, plan = ?, nro_afiliado = ?,
+                observaciones = ?
             WHERE id = ?
             """,
             (
                 turno.nombre.strip(),
                 turno.telefono.strip(),
+                turno.dni.strip(),
                 turno.fecha.strip(),
                 turno.hora.strip(),
                 turno.duracion_minutos,
@@ -601,6 +657,10 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
                 turno.medio_pago,
                 turno.estado,
                 turno.aviso or "Por confirmar",
+                tiene_os_int,
+                os_limpia,
+                plan_limpio,
+                afiliado_limpio,
                 turno.observaciones.strip(),
                 turno_id,
             ),
@@ -609,9 +669,9 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
 
         fila = conn.execute(
             """
-            SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
+            SELECT id, nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
                    prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                   observaciones
+                   tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
             FROM turnos
             WHERE id = ?
             """,
