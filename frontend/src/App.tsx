@@ -161,18 +161,18 @@ interface RegistroRecordatorio {
 
 type FilaFranja =
   | {
-    tipo: 'turno';
-    key: string;
-    ordenMin: number;
-    turno: Turno;
-  }
+      tipo: 'turno';
+      key: string;
+      ordenMin: number;
+      turno: Turno;
+    }
   | {
-    tipo: 'slot';
-    key: string;
-    ordenMin: number;
-    slot: string;
-    ocupadoReal: boolean;
-  };
+      tipo: 'slot';
+      key: string;
+      ordenMin: number;
+      slot: string;
+      ocupadoReal: boolean;
+    };
 
 const formatearErrorApi = (detail: unknown, fallback: string): string => {
   if (typeof detail === 'string' && detail.trim()) {
@@ -611,11 +611,11 @@ function App() {
       modoAuth === 'login'
         ? { email: authEmail.trim(), password: authPassword }
         : {
-          nombre: authNombre.trim(),
-          email: authEmail.trim(),
-          password: authPassword,
-          rol: 'recepcion',
-        };
+            nombre: authNombre.trim(),
+            email: authEmail.trim(),
+            password: authPassword,
+            rol: 'recepcion',
+          };
 
     try {
       const response = await fetch(url, {
@@ -1581,8 +1581,9 @@ function App() {
     [turnosDelDia, turnosOcupadosBase]
   );
 
-  const claseMensajeError = `mensaje-error ${mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
-    }`;
+  const claseMensajeError = `mensaje-error ${
+    mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
+  }`;
 
   // Pantalla de Login / Registro si no hay sesión iniciada
   if (!sesion) {
@@ -1723,8 +1724,9 @@ function App() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                          }`}
+                        className={`badge ${
+                          estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                        }`}
                       >
                         {estaPagado
                           ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -1735,27 +1737,29 @@ function App() {
                       <td>{turno.creado_por_nombre || 'Sin registro'}</td>
                     )}
                     <td className="celda-acciones">
-                      <button
-                        type="button"
-                        className="btn-ver-calendario btn-sm"
-                        onClick={() => setTurnoViendoDetalle(turno)}
-                      >
-                        Ver turno
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-editar btn-sm"
-                        onClick={() => abrirEditor(turno)}
-                      >
-                        Editar
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-eliminar btn-sm"
-                        onClick={() => eliminarTurno(turno.id)}
-                      >
-                        Eliminar
-                      </button>
+                      <div className="celda-acciones-inner">
+                        <button
+                          type="button"
+                          className="btn-ver-calendario btn-sm"
+                          onClick={() => setTurnoViendoDetalle(turno)}
+                        >
+                          Ver turno
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-editar btn-sm"
+                          onClick={() => abrirEditor(turno)}
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-eliminar btn-sm"
+                          onClick={() => eliminarTurno(turno.id)}
+                        >
+                          Eliminar
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1785,13 +1789,15 @@ function App() {
                     <span className="badge badge-libre">Disponible</span>
                   </td>
                   <td className="celda-acciones">
-                    <button
-                      type="button"
-                      className="btn-agendar-slot btn-sm"
-                      onClick={() => seleccionarSlotLibre(slot)}
-                    >
-                      Agendar
-                    </button>
+                    <div className="celda-acciones-inner">
+                      <button
+                        type="button"
+                        className="btn-agendar-slot btn-sm"
+                        onClick={() => seleccionarSlotLibre(slot)}
+                      >
+                        Agendar
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -1994,7 +2000,7 @@ function App() {
 
                   const tieneHorario = Boolean(
                     dispPorFecha[celda.fechaISO] &&
-                    dispPorFecha[celda.fechaISO].length > 0
+                      dispPorFecha[celda.fechaISO].length > 0
                   );
                   const esDiaActivo = fechaActivaEdicion === celda.fechaISO;
 
@@ -2002,8 +2008,9 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-btn ${tieneHorario ? 'seleccionado' : ''
-                        } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-btn ${
+                        tieneHorario ? 'seleccionado' : ''
+                      } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
                       onClick={() => seleccionarDiaEnEditor(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -2589,20 +2596,22 @@ function App() {
                         </button>
                       </td>
                       <td className="celda-acciones">
-                        <button
-                          type="button"
-                          className="btn-editar btn-sm"
-                          onClick={() => empezarEditarProfesional(p)}
-                        >
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-eliminar btn-sm"
-                          onClick={() => eliminarProfesional(p.id)}
-                        >
-                          Eliminar
-                        </button>
+                        <div className="celda-acciones-inner">
+                          <button
+                            type="button"
+                            className="btn-editar btn-sm"
+                            onClick={() => empezarEditarProfesional(p)}
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-eliminar btn-sm"
+                            onClick={() => eliminarProfesional(p.id)}
+                          >
+                            Eliminar
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -2678,7 +2687,7 @@ function App() {
 
                   const franjasDia =
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                    celda.fechaISO
+                      celda.fechaISO
                     ];
                   const trabajaEseDia = Boolean(franjasDia && franjasDia.length > 0);
                   const esSeleccionado = fechaConsultadaProf === celda.fechaISO;
@@ -2687,8 +2696,9 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-lectura ${trabajaEseDia ? 'dia-trabaja-verde' : ''
-                        } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-lectura ${
+                        trabajaEseDia ? 'dia-trabaja-verde' : ''
+                      } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
                       onClick={() => setFechaConsultadaProf(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -2702,7 +2712,7 @@ function App() {
                   <strong>{formatearFecha(fechaConsultadaProf)}:</strong>{' '}
                   {formatearFranjasDia(
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                    fechaConsultadaProf
+                      fechaConsultadaProf
                     ]
                   )}
                 </div>
@@ -2824,7 +2834,6 @@ function App() {
                   </div>
                 </>
               )}
-
             </div>
 
             <div className="modal-botones">
@@ -3002,7 +3011,9 @@ function App() {
               <div className="modal-campo">
                 <label>Medio de pago</label>
                 <select
-                  className={`select-coloreado select-pago-${slugClase(turnoEditando.medio_pago)}`}
+                  className={`select-coloreado select-pago-${slugClase(
+                    turnoEditando.medio_pago
+                  )}`}
                   value={turnoEditando.medio_pago}
                   onChange={(e) =>
                     setTurnoEditando({
@@ -3021,7 +3032,9 @@ function App() {
               <div className="modal-campo">
                 <label>Estado</label>
                 <select
-                  className={`select-coloreado select-estado-${slugClase(turnoEditando.estado)}`}
+                  className={`select-coloreado select-estado-${slugClase(
+                    turnoEditando.estado
+                  )}`}
                   value={turnoEditando.estado}
                   onChange={(e) =>
                     setTurnoEditando({
@@ -3040,7 +3053,9 @@ function App() {
               <div className="modal-campo">
                 <label>Aviso</label>
                 <select
-                  className={`select-coloreado select-aviso-${slugClase(turnoEditando.aviso)}`}
+                  className={`select-coloreado select-aviso-${slugClase(
+                    turnoEditando.aviso
+                  )}`}
                   value={turnoEditando.aviso}
                   onChange={(e) =>
                     setTurnoEditando({

@@ -14,7 +14,9 @@
   --shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -29,7 +31,7 @@ body {
 }
 
 .app-container {
-  max-width: 1020px;
+  max-width: 1180px;
   margin: 0 auto;
 }
 
@@ -51,6 +53,87 @@ h3 {
   font-size: 1.1rem;
   font-weight: 700;
   color: var(--text-main);
+}
+
+/* Barra superior y recordatorio WhatsApp (2 horas sin pago) */
+.barra-superior-prof {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.recordatorio-whatsapp-banner {
+  background-color: #fffbeb;
+  border: 1px solid #f59e0b;
+  border-left: 5px solid #d97706;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.recordatorio-whatsapp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.recordatorio-whatsapp-subtitulo {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #92400e;
+}
+
+.recordatorio-whatsapp-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.recordatorio-whatsapp-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  background-color: #ffffff;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+}
+
+.recordatorio-whatsapp-info {
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.recordatorio-whatsapp-acciones {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+a.btn_reservar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  background-color: var(--primary);
+  color: #ffffff;
+  border-radius: 6px;
+  font-weight: 600;
+  transition: background-color 0.2s, transform 0.1s;
+}
+
+a.btn_reservar:hover {
+  background-color: var(--primary-hover);
 }
 
 /* Formulario de reserva */
@@ -133,7 +216,12 @@ button {
   transition: background-color 0.2s, transform 0.1s;
 }
 
-button:active {
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -151,7 +239,7 @@ button:active {
   margin-top: 0.25rem;
 }
 
-.btn_reservar:hover {
+.btn_reservar:hover:not(:disabled) {
   background-color: var(--primary-hover);
 }
 
@@ -288,6 +376,7 @@ button:active {
 }
 
 .tabla-wrapper {
+  width: 100%;
   overflow-x: auto;
 }
 
@@ -299,7 +388,7 @@ button:active {
 
 .tabla-turnos th,
 .tabla-turnos td {
-  padding: 0.65rem 0.7rem;
+  padding: 0.65rem 0.65rem;
   text-align: left;
   border-bottom: 1px solid #d4d4d8;
   vertical-align: middle;
@@ -353,10 +442,21 @@ button:active {
   font-style: italic;
 }
 
-.celda-acciones {
+td.celda-acciones {
   white-space: nowrap;
+  width: 1%;
+}
+
+.celda-acciones-inner {
   display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 0.35rem;
+}
+
+.celda-acciones-inner button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Badges */
@@ -539,12 +639,6 @@ button:active {
   background-color: var(--secondary-hover);
 }
 
-@media (max-width: 560px) {
-  .formulario {
-    grid-template-columns: 1fr;
-  }
-}
-
 .mensaje-error {
   margin-top: 0.85rem;
   padding: 0.75rem 1rem;
@@ -573,16 +667,21 @@ button:active {
   font-weight: 500;
 }
 
+.modal-content .mensaje-error {
+  margin-top: 0.75rem;
+}
+
 .celda-sin-asignar {
   color: #64748b;
   font-style: italic;
 }
 
 .seccion-profesionales {
-  margin: 1.5rem;
-  padding: 10px;
+  margin: 1.5rem 0;
+  padding: 1rem;
   background-color: #e2e8f0;
-  border-radius: 10px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .calendario-contenedor {
@@ -657,6 +756,7 @@ button:active {
   display: flex;
   gap: 0.75rem;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .ayuda-disponibilidad {
@@ -673,12 +773,6 @@ button:active {
   border-radius: 6px;
   padding: 0.35rem 0.65rem;
   cursor: pointer;
-}
-
-.barra-superior-prof {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 1rem;
 }
 
 .btn-ver-calendario {
@@ -716,7 +810,6 @@ button:active {
   color: #ffffff;
   font-weight: 700;
 }
-
 
 .calendario-celda.dia-activo-editor {
   outline: 3px solid #0f172a;
@@ -831,7 +924,7 @@ button:active {
   align-items: center;
   gap: 0.55rem;
   cursor: pointer;
-  color: var(--text-main, #1f2937);
+  color: var(--text-main);
   font-weight: 500;
   user-select: none;
 }
@@ -839,7 +932,7 @@ button:active {
 .campo-checkbox input[type="checkbox"] {
   width: 1.05rem;
   height: 1.05rem;
-  accent-color: var(--accent, #2563eb);
+  accent-color: var(--secondary);
   cursor: pointer;
 }
 
@@ -850,8 +943,8 @@ button:active {
   gap: 0.85rem;
   padding: 0.9rem 1rem;
   border-radius: 10px;
-  background-color: var(--bg-subtle, #f8fafc);
-  border: 1px solid var(--border-color, #e2e8f0);
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
 }
 
 .modal-content .grupo-obra-social {
@@ -871,45 +964,8 @@ button:active {
   border: 1px solid #bfdbfe;
 }
 
-.mensaje-error {
-  margin-top: 0.85rem;
-  padding: 0.75rem 1rem;
-  border-radius: 8px;
-  background-color: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
-  font-size: 0.92rem;
-  font-weight: 500;
-}
-
-.mensaje-fecha-pasada {
-  background-color: #fffbeb;
-  color: #b45309;
-  border-color: #fde68a;
-}
-
-.mensaje-exito {
-  margin-top: 0.85rem;
-  padding: 0.75rem 1rem;
-  border-radius: 8px;
-  background-color: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
-  font-size: 0.92rem;
-  font-weight: 500;
-}
-
-.modal-content .mensaje-error {
-  margin-top: 0.75rem;
-}
-
-.tabla-turnos {
-  width: 100%;
-  overflow-x: auto;
-}
-
-.celda-acciones {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+@media (max-width: 560px) {
+  .formulario {
+    grid-template-columns: 1fr;
+  }
 }
