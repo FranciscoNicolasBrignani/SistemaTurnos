@@ -783,3 +783,41 @@ button:active {
   font-weight: 700;
   color: #000000;
 }
+
+.campo-observaciones {
+  grid-column: 1 / -1;
+}
+
+.campo-observaciones textarea,
+.modal-campo textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 0.55rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  font-family: inherit;
+}
+
+.detalle-turno-modal {
+  max-width: 520px;
+}
+
+.detalle-turno-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin: 0.85rem 0 1.1rem;
+}
+
+.detalle-turno-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.detalle-turno-observaciones {
+  flex-direction: column;
+  gap: 0.25rem;
+}

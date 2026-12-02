@@ -112,6 +112,7 @@ interface Turno {
   medio_pago: MedioPago;
   estado: EstadoTurno;
   aviso: AvisoTurno;
+  observaciones?: string;
 }
 
 interface Profesional {
@@ -173,6 +174,18 @@ const formatearRangoHorario = (horaInicio: string, duracionMin: number): string 
   const inicioMin = horaAMinutos(horaInicio);
   const finMin = inicioMin + (duracionMin || 30);
   return `${horaInicio} - ${minutosAHora(finMin)} hs`;
+};
+
+const formatearDuracionDetalle = (duracionMin: number): string => {
+  const mins = duracionMin || 30;
+  if (mins > 60) {
+    const horasNum = mins / 60;
+    const horasFormateadas = Number.isInteger(horasNum)
+      ? `${horasNum} ${horasNum === 1 ? 'hora' : 'horas'}`
+      : `${horasNum.toLocaleString('es-AR', { maximumFractionDigits: 2 })} horas`;
+    return `${mins} minutos (${horasFormateadas})`;
+  }
+  return `${mins} minutos`;
 };
 
 const formatearFecha = (fechaISO: string): string => {
@@ -302,6 +315,7 @@ function App() {
   const [medioPago, setMedioPago] = useState<MedioPago>('Efectivo');
   const [estado, setEstado] = useState<EstadoTurno>('Falta pagar');
   const [aviso, setAviso] = useState<AvisoAlta>('Por confirmar');
+  const [observaciones, setObservaciones] = useState('');
   const [fecha, setFecha] = useState<string>(hoyISO);
   const [hora, setHora] = useState<string>('09:00');
 
@@ -341,6 +355,7 @@ function App() {
 
   const [modalAbierto, setModalAbierto] = useState(false);
   const [turnoEditando, setTurnoEditando] = useState<Turno | null>(null);
+  const [turnoViendoDetalle, setTurnoViendoDetalle] = useState<Turno | null>(null);
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
 
@@ -907,6 +922,7 @@ function App() {
       medio_pago: turnoEditando.medio_pago,
       estado: turnoEditando.estado,
       aviso: turnoEditando.aviso,
+      observaciones: (turnoEditando.observaciones || '').trim(),
     };
 
     try {
@@ -938,6 +954,7 @@ function App() {
     setTurnoEditando({
       ...turno,
       duracion_minutos: turno.duracion_minutos || 30,
+      observaciones: turno.observaciones || '',
     });
     setModalAbierto(true);
   };
@@ -993,6 +1010,7 @@ function App() {
       medio_pago: medioPago,
       estado,
       aviso,
+      observaciones: observaciones.trim(),
     };
 
     try {
@@ -1013,6 +1031,7 @@ function App() {
         setMedioPago('Efectivo');
         setEstado('Falta pagar');
         setAviso('Por confirmar');
+        setObservaciones('');
         setMensajeError(null);
         setMensajeExito('Turno agendado correctamente.');
         obtenerTurnos();
@@ -1195,6 +1214,13 @@ function App() {
                       </span>
                     </td>
                     <td className="celda-acciones">
+                      <button
+                        type="button"
+                        className="btn-ver-calendario btn-sm"
+                        onClick={() => setTurnoViendoDetalle(turno)}
+                      >
+                        Ver turno
+                      </button>
                       <button
                         type="button"
                         className="btn-editar btn-sm"
@@ -1697,6 +1723,17 @@ function App() {
           </select>
         </div>
 
+        <div className="campo campo-observaciones">
+          <label htmlFor="observaciones">Observaciones</label>
+          <textarea
+            id="observaciones"
+            rows={3}
+            placeholder="Notas adicionales para recepción o el profesional..."
+            value={observaciones}
+            onChange={(e) => setObservaciones(e.target.value)}
+          />
+        </div>
+
         <div className="preview-badges">
           <span className="preview-label">Vista previa:</span>
           <span className={`badge estado-${slugClase(estado)}`}>{estado}</span>
@@ -1714,13 +1751,13 @@ function App() {
         </button>
       </form>
 
-      {!modalAbierto && mensajeError && (
+      {!modalAbierto && !turnoViendoDetalle && mensajeError && (
         <div className={claseMensajeError} role="alert">
           {mensajeError}
         </div>
       )}
 
-      {!modalAbierto && mensajeExito && (
+      {!modalAbierto && !turnoViendoDetalle && mensajeExito && (
         <div className="mensaje-exito" role="status">
           {mensajeExito}
         </div>
@@ -1996,6 +2033,106 @@ function App() {
         </section>
       )}
 
+      {/* MODAL VER TURNO (DETALLE COMPLETO) */}
+      {turnoViendoDetalle && (
+        <div className="modal-overlay">
+          <div className="modal-content detalle-turno-modal">
+            <h3>Detalle del Turno</h3>
+            <div className="detalle-turno-lista">
+              <div className="detalle-turno-item">
+                <strong>Nombre del paciente:</strong>
+                <span>{turnoViendoDetalle.nombre}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Teléfono:</strong>
+                <span>{turnoViendoDetalle.telefono || '-'}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Fecha del turno:</strong>
+                <span>{formatearFecha(turnoViendoDetalle.fecha)}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Horario del turno:</strong>
+                <span>
+                  {formatearRangoHorario(
+                    turnoViendoDetalle.hora,
+                    turnoViendoDetalle.duracion_minutos
+                  )}
+                </span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Profesional:</strong>
+                <span>{turnoViendoDetalle.profesional || '-'}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Asunto (motivo de consulta):</strong>
+                <span>{turnoViendoDetalle.prestacion || '-'}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Duración de la consulta:</strong>
+                <span>
+                  {formatearDuracionDetalle(turnoViendoDetalle.duracion_minutos)}
+                </span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Valor de la consulta ($):</strong>
+                <span>{formatearMoneda(turnoViendoDetalle.valor)}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Pago al profesional ($):</strong>
+                <span>{formatearMoneda(turnoViendoDetalle.pago_profesional)}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Medio de pago:</strong>
+                <span>
+                  {turnoViendoDetalle.estado === 'Pago'
+                    ? turnoViendoDetalle.medio_pago
+                    : 'No pagó'}
+                </span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Estado / pago:</strong>
+                <span>{turnoViendoDetalle.estado}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Aviso:</strong>
+                <span>{turnoViendoDetalle.aviso}</span>
+              </div>
+              <div className="detalle-turno-item detalle-turno-observaciones">
+                <strong>Observaciones:</strong>
+                <span>
+                  {turnoViendoDetalle.observaciones?.trim()
+                    ? turnoViendoDetalle.observaciones
+                    : 'Sin observaciones'}
+                </span>
+              </div>
+            </div>
+
+            <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-editar"
+                onClick={() => {
+                  const actual = turnoViendoDetalle;
+                  setTurnoViendoDetalle(null);
+                  abrirEditor(actual);
+                }}
+              >
+                Editar turno
+              </button>
+              <button
+                type="button"
+                className="btn-cancelar"
+                onClick={() => setTurnoViendoDetalle(null)}
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR TURNO */}
       {modalAbierto && turnoEditando && (
         <div className="modal-overlay">
           <div className="modal-content">
@@ -2188,6 +2325,19 @@ function App() {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="modal-campo">
+                <label>Observaciones</label>
+                <textarea
+                  rows={3}
+                  value={turnoEditando.observaciones || ''}
+                  onChange={(e) =>
+                    setTurnoEditando({
+                      ...turnoEditando,
+                      observaciones: e.target.value,
+                    })
+                  }
+                />
               </div>
 
               {mensajeError && (

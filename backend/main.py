@@ -59,6 +59,7 @@ class TurnoCrear(BaseModel):
     medio_pago: MedioPago = "Efectivo"
     estado: EstadoTurno = "Falta pagar"
     aviso: AvisoAlta = "Por confirmar"
+    observaciones: str = ""
 
 
 class TurnoActualizar(BaseModel):
@@ -74,6 +75,7 @@ class TurnoActualizar(BaseModel):
     medio_pago: MedioPago = "Efectivo"
     estado: EstadoTurno = "Falta pagar"
     aviso: Optional[AvisoTurno] = "Por confirmar"
+    observaciones: str = ""
 
 
 class Turno(TurnoActualizar):
@@ -117,7 +119,8 @@ def init_db():
                 pago_profesional REAL NOT NULL DEFAULT 0,
                 medio_pago TEXT NOT NULL DEFAULT 'Efectivo',
                 estado TEXT NOT NULL DEFAULT 'Falta pagar',
-                aviso TEXT NOT NULL DEFAULT 'Por confirmar'
+                aviso TEXT NOT NULL DEFAULT 'Por confirmar',
+                observaciones TEXT NOT NULL DEFAULT ''
             )
             """
         )
@@ -147,6 +150,7 @@ def init_db():
             "medio_pago": "ALTER TABLE turnos ADD COLUMN medio_pago TEXT NOT NULL DEFAULT 'Efectivo'",
             "estado": "ALTER TABLE turnos ADD COLUMN estado TEXT NOT NULL DEFAULT 'Falta pagar'",
             "aviso": "ALTER TABLE turnos ADD COLUMN aviso TEXT NOT NULL DEFAULT 'Por confirmar'",
+            "observaciones": "ALTER TABLE turnos ADD COLUMN observaciones TEXT NOT NULL DEFAULT ''",
         }
         for col, sql in migraciones_turnos.items():
             if col not in cols_turnos:
@@ -498,7 +502,8 @@ def listar_turnos():
         filas = conn.execute(
             """
             SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
-                   prestacion, valor, pago_profesional, medio_pago, estado, aviso
+                   prestacion, valor, pago_profesional, medio_pago, estado, aviso,
+                   observaciones
             FROM turnos
             ORDER BY fecha ASC, hora ASC
             """
@@ -521,9 +526,10 @@ def crear_turno(turno: TurnoCrear):
             """
             INSERT INTO turnos (
                 nombre, telefono, fecha, hora, duracion_minutos, profesional,
-                prestacion, valor, pago_profesional, medio_pago, estado, aviso
+                prestacion, valor, pago_profesional, medio_pago, estado, aviso,
+                observaciones
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 turno.nombre.strip(),
@@ -538,6 +544,7 @@ def crear_turno(turno: TurnoCrear):
                 turno.medio_pago,
                 turno.estado,
                 turno.aviso,
+                turno.observaciones.strip(),
             ),
         )
         conn.commit()
@@ -545,7 +552,8 @@ def crear_turno(turno: TurnoCrear):
         fila = conn.execute(
             """
             SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
-                   prestacion, valor, pago_profesional, medio_pago, estado, aviso
+                   prestacion, valor, pago_profesional, medio_pago, estado, aviso,
+                   observaciones
             FROM turnos
             WHERE id = ?
             """,
@@ -577,7 +585,7 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
             UPDATE turnos
             SET nombre = ?, telefono = ?, fecha = ?, hora = ?, duracion_minutos = ?,
                 profesional = ?, prestacion = ?, valor = ?, pago_profesional = ?,
-                medio_pago = ?, estado = ?, aviso = ?
+                medio_pago = ?, estado = ?, aviso = ?, observaciones = ?
             WHERE id = ?
             """,
             (
@@ -593,6 +601,7 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
                 turno.medio_pago,
                 turno.estado,
                 turno.aviso or "Por confirmar",
+                turno.observaciones.strip(),
                 turno_id,
             ),
         )
@@ -601,7 +610,8 @@ def actualizar_turno(turno_id: int, turno: TurnoActualizar):
         fila = conn.execute(
             """
             SELECT id, nombre, telefono, fecha, hora, duracion_minutos, profesional,
-                   prestacion, valor, pago_profesional, medio_pago, estado, aviso
+                   prestacion, valor, pago_profesional, medio_pago, estado, aviso,
+                   observaciones
             FROM turnos
             WHERE id = ?
             """,
