@@ -902,3 +902,14 @@ button:active {
 .modal-content .mensaje-error {
   margin-top: 0.75rem;
 }
+
+.tabla-turnos {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.celda-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

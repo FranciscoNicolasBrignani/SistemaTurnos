@@ -1,28 +1,30 @@
-from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+import hashlib
+import hmac
 import json
+import os
+import secrets
 import sqlite3
-from typing import Dict, List, Literal, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-DB_PATH = "turnera.db"
+DB_PATH = os.environ.get("AGENDA_DB_PATH", "agenda.db")
+SECRET_KEY = os.environ.get("AGENDA_SECRET_KEY", "cambia-esta-clave-secreta-en-produccion")
+TOKEN_TTL_HOURS = 24 * 7
 
-MedioPago = Literal["Efectivo", "Debito", "Transferencia", "QR", "Tarjeta", "Fava"]
-
-EstadoTurno = Literal[
+MEDIOS_PAGO_VALIDOS = {"Efectivo", "Debito", "Transferencia", "QR", "Tarjeta", "Fava"}
+ESTADOS_VALIDOS = {
     "Pago",
     "Falta pagar",
     "Completar pago",
     "Reprogramar",
     "Turno libre",
     "Prevencion",
-]
-
-AvisoAlta = Literal["Confirmado", "Por confirmar"]
-AvisoTurno = Literal[
+}
+AVISOS_VALIDOS = {
     "Confirmado",
     "Por confirmar",
     "No responde",
@@ -38,231 +40,144 @@ AvisoTurno = Literal[
     "Confirmo",
     "Falto",
     "Reagendar",
-]
+}
+ROLES_VALIDOS = {"admin", "recepcion"}
 
 
-class FranjaHoraria(BaseModel):
-    desde: str
-    hasta: str
-
-
-class TurnoCrear(BaseModel):
-    nombre: str
-    telefono: str
-    dni: str = ""
-    fecha: str
-    hora: str
-    duracion_minutos: int = Field(default=30, ge=5, le=360)
-    profesional: str
-    prestacion: str
-    valor: float = Field(default=0, ge=0)
-    pago_profesional: float = Field(default=0, ge=0)
-    medio_pago: MedioPago = "Efectivo"
-    estado: EstadoTurno = "Falta pagar"
-    aviso: AvisoAlta = "Por confirmar"
-    tiene_obra_social: bool = False
-    obra_social: Optional[str] = None
-    plan: Optional[str] = None
-    nro_afiliado: Optional[str] = None
-    observaciones: str = ""
-
-
-class TurnoActualizar(BaseModel):
-    nombre: str
-    telefono: str
-    dni: str = ""
-    fecha: str
-    hora: str
-    duracion_minutos: int = Field(default=30, ge=5, le=360)
-    profesional: str
-    prestacion: str
-    valor: float = Field(default=0, ge=0)
-    pago_profesional: float = Field(default=0, ge=0)
-    medio_pago: MedioPago = "Efectivo"
-    estado: EstadoTurno = "Falta pagar"
-    aviso: Optional[AvisoTurno] = "Por confirmar"
-    tiene_obra_social: bool = False
-    obra_social: Optional[str] = None
-    plan: Optional[str] = None
-    nro_afiliado: Optional[str] = None
-    observaciones: str = ""
-
-
-class Turno(TurnoActualizar):
-    id: int
-
-
-class ProfesionalBase(BaseModel):
-    nombre: str
-    especialidad: str = ""
-    telefono: str = ""
-    disponibilidad_por_fecha: Dict[str, List[FranjaHoraria]] = Field(
-        default_factory=dict
-    )
-    dias_trabajo: List[str] = Field(default_factory=list)
-
-
-class Profesional(ProfesionalBase):
-    id: int
-
-
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
-def init_db():
-    with get_db() as conn:
+def hash_password(password: str, salt: Optional[str] = None) -> str:
+    if salt is None:
+        salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return f"{salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        salt, expected_hex = stored_hash.split("$", 1)
+    except ValueError:
+        return False
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
+    return hmac.compare_digest(dk.hex(), expected_hex)
+
+
+def create_token(user_id: int, rol: str) -> str:
+    exp = int((datetime.now(timezone.utc) + timedelta(hours=TOKEN_TTL_HOURS)).timestamp())
+    payload = f"{user_id}:{rol}:{exp}"
+    sig = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def decode_token(token: str) -> Optional[Dict[str, Any]]:
+    try:
+        payload, sig = token.rsplit(".", 1)
+        expected_sig = hmac.new(
+            SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        user_id_str, rol, exp_str = payload.split(":")
+        exp = int(exp_str)
+        if exp < int(datetime.now(timezone.utc).timestamp()):
+            return None
+        return {"user_id": int(user_id_str), "rol": rol}
+    except Exception:
+        return None
+
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS usuarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                rol TEXT NOT NULL DEFAULT 'recepcion',
+                creado_en TEXT NOT NULL
+            );
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS profesionales (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT NOT NULL,
+                especialidad TEXT NOT NULL DEFAULT '',
+                telefono TEXT NOT NULL DEFAULT '',
+                disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{}',
+                dias_trabajo TEXT NOT NULL DEFAULT '[]'
+            );
+            """
+        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS turnos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nombre TEXT NOT NULL,
                 telefono TEXT NOT NULL,
-                dni TEXT NOT NULL DEFAULT '',
                 fecha TEXT NOT NULL,
                 hora TEXT NOT NULL,
                 duracion_minutos INTEGER NOT NULL DEFAULT 30,
-                profesional TEXT NOT NULL DEFAULT '',
-                prestacion TEXT NOT NULL DEFAULT '',
+                profesional TEXT NOT NULL,
+                prestacion TEXT NOT NULL,
                 valor REAL NOT NULL DEFAULT 0,
                 pago_profesional REAL NOT NULL DEFAULT 0,
                 medio_pago TEXT NOT NULL DEFAULT 'Efectivo',
                 estado TEXT NOT NULL DEFAULT 'Falta pagar',
                 aviso TEXT NOT NULL DEFAULT 'Por confirmar',
+                observaciones TEXT NOT NULL DEFAULT '',
+                dni TEXT NOT NULL DEFAULT '',
                 tiene_obra_social INTEGER NOT NULL DEFAULT 0,
                 obra_social TEXT,
                 plan TEXT,
                 nro_afiliado TEXT,
-                observaciones TEXT NOT NULL DEFAULT ''
-            )
+                creado_por_id INTEGER,
+                creado_por_nombre TEXT,
+                creado_en TEXT NOT NULL,
+                editado_por_nombre TEXT
+            );
             """
         )
-
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS profesionales (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                nombre TEXT NOT NULL UNIQUE,
-                especialidad TEXT NOT NULL DEFAULT '',
-                telefono TEXT NOT NULL DEFAULT '',
-                disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{}',
-                dias_trabajo TEXT NOT NULL DEFAULT '[]'
-            )
-            """
-        )
-
-        cols_turnos = {
-            fila["name"] for fila in conn.execute("PRAGMA table_info(turnos)").fetchall()
-        }
-        migraciones_turnos = {
-            "dni": "ALTER TABLE turnos ADD COLUMN dni TEXT NOT NULL DEFAULT ''",
-            "duracion_minutos": "ALTER TABLE turnos ADD COLUMN duracion_minutos INTEGER NOT NULL DEFAULT 30",
-            "profesional": "ALTER TABLE turnos ADD COLUMN profesional TEXT NOT NULL DEFAULT ''",
-            "prestacion": "ALTER TABLE turnos ADD COLUMN prestacion TEXT NOT NULL DEFAULT ''",
-            "valor": "ALTER TABLE turnos ADD COLUMN valor REAL NOT NULL DEFAULT 0",
-            "pago_profesional": "ALTER TABLE turnos ADD COLUMN pago_profesional REAL NOT NULL DEFAULT 0",
-            "medio_pago": "ALTER TABLE turnos ADD COLUMN medio_pago TEXT NOT NULL DEFAULT 'Efectivo'",
-            "estado": "ALTER TABLE turnos ADD COLUMN estado TEXT NOT NULL DEFAULT 'Falta pagar'",
-            "aviso": "ALTER TABLE turnos ADD COLUMN aviso TEXT NOT NULL DEFAULT 'Por confirmar'",
-            "tiene_obra_social": "ALTER TABLE turnos ADD COLUMN tiene_obra_social INTEGER NOT NULL DEFAULT 0",
-            "obra_social": "ALTER TABLE turnos ADD COLUMN obra_social TEXT",
-            "plan": "ALTER TABLE turnos ADD COLUMN plan TEXT",
-            "nro_afiliado": "ALTER TABLE turnos ADD COLUMN nro_afiliado TEXT",
-            "observaciones": "ALTER TABLE turnos ADD COLUMN observaciones TEXT NOT NULL DEFAULT ''",
-        }
-        for col, sql in migraciones_turnos.items():
-            if col not in cols_turnos:
-                conn.execute(sql)
-
-        cols_prof = {
-            fila["name"]
-            for fila in conn.execute("PRAGMA table_info(profesionales)").fetchall()
-        }
-        if "disponibilidad_por_fecha" not in cols_prof:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(turnos);").fetchall()}
+        if "creado_por_id" not in cols:
+            conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;")
+        if "creado_por_nombre" not in cols:
+            conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_nombre TEXT;")
+        if "creado_en" not in cols:
             conn.execute(
-                "ALTER TABLE profesionales ADD COLUMN disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{}'"
+                "ALTER TABLE turnos ADD COLUMN creado_en TEXT NOT NULL DEFAULT '';"
             )
+        if "editado_por_nombre" not in cols:
+            conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
 
+        admin_existe = conn.execute(
+            "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
+        ).fetchone()
+        if not admin_existe:
+            conn.execute(
+                """
+                INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
+                VALUES (?, ?, ?, 'admin', ?);
+                """,
+                (
+                    "Administrador General",
+                    "admin@clinica.com",
+                    hash_password("admin123"),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
         conn.commit()
 
 
-def normalizar_obra_social(
-    tiene_os: bool,
-    obra_social: Optional[str],
-    plan: Optional[str],
-    nro_afiliado: Optional[str],
-) -> tuple[int, Optional[str], Optional[str], Optional[str]]:
-    if not tiene_os:
-        return 0, None, None, None
-    os_limpia = (obra_social or "").strip() or None
-    plan_limpio = (plan or "").strip() or None
-    afiliado_limpio = (nro_afiliado or "").strip() or None
-    return 1, os_limpia, plan_limpio, afiliado_limpio
-
-
-def hora_a_minutos(hora_str: str) -> int:
-    partes = hora_str.strip().split(":")
-    return int(partes[0]) * 60 + int(partes[1])
-
-
-def normalizar_disponibilidad(
-    raw_disp: dict, dias_fallback: List[str]
-) -> tuple[Dict[str, List[dict]], List[str]]:
-    limpio: Dict[str, List[dict]] = {}
-    if isinstance(raw_disp, dict):
-        for fecha_key, franjas in raw_disp.items():
-            if not isinstance(fecha_key, str) or not fecha_key.strip():
-                continue
-            f_key = fecha_key.strip()
-            lista_franjas: List[dict] = []
-            if isinstance(franjas, list):
-                for item in franjas:
-                    if isinstance(item, dict):
-                        desde = str(item.get("desde", "")).strip()
-                        hasta = str(item.get("hasta", "")).strip()
-                        if desde and hasta:
-                            lista_franjas.append({"desde": desde, "hasta": hasta})
-            lista_franjas.sort(key=lambda x: hora_a_minutos(x["desde"]))
-            if lista_franjas:
-                limpio[f_key] = lista_franjas
-
-    for d in dias_fallback:
-        f_key = d.strip()
-        if f_key and f_key not in limpio:
-            limpio[f_key] = [{"desde": "09:00", "hasta": "13:00"}]
-
-    dias_ordenados = sorted(limpio.keys())
-    return limpio, dias_ordenados
-
-
-def serializar_profesional(fila: sqlite3.Row) -> dict:
-    data = dict(fila)
-    try:
-        dias_raw = json.loads(data.get("dias_trabajo") or "[]")
-        dias_lista = [d for d in dias_raw if isinstance(d, str)]
-    except json.JSONDecodeError:
-        dias_lista = []
-
-    try:
-        disp_raw = json.loads(data.get("disponibilidad_por_fecha") or "{}")
-    except json.JSONDecodeError:
-        disp_raw = {}
-
-    disp_limpia, dias_ordenados = normalizar_disponibilidad(disp_raw, dias_lista)
-    data["disponibilidad_por_fecha"] = disp_limpia
-    data["dias_trabajo"] = dias_ordenados
-    return data
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    init_db()
-    yield
-
-
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(title="Agenda Clínica API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -273,418 +188,435 @@ app.add_middleware(
 )
 
 
-def parsear_inicio_fin(
-    fecha_str: str, hora_str: str, duracion_minutos: int
-) -> tuple[datetime, datetime]:
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+
+
+# --- Modelos Pydantic ---
+class RegisterRequest(BaseModel):
+    nombre: str = Field(..., min_length=1)
+    email: str = Field(..., min_length=3)
+    password: str = Field(..., min_length=1)
+    rol: Optional[str] = "recepcion"
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class FranjaHoraria(BaseModel):
+    desde: str
+    hasta: str
+
+
+class ProfesionalIn(BaseModel):
+    nombre: str
+    especialidad: str = ""
+    telefono: str = ""
+    disponibilidad_por_fecha: Dict[str, List[FranjaHoraria]] = Field(default_factory=dict)
+    dias_trabajo: List[str] = Field(default_factory=list)
+
+
+class TurnoIn(BaseModel):
+    nombre: str
+    telefono: str
+    fecha: str
+    hora: str
+    duracion_minutos: int = 30
+    profesional: str
+    prestacion: str
+    valor: float = 0
+    pago_profesional: float = 0
+    medio_pago: str = "Efectivo"
+    estado: str = "Falta pagar"
+    aviso: str = "Por confirmar"
+    observaciones: str = ""
+    dni: str = ""
+    tiene_obra_social: bool = False
+    obra_social: Optional[str] = None
+    plan: Optional[str] = None
+    nro_afiliado: Optional[str] = None
+    creado_por_id: Optional[int] = None
+    creado_por_nombre: Optional[str] = None
+
+
+class TurnoUpdate(TurnoIn):
+    pass
+
+
+# --- Dependencia de autenticación ---
+def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Debés iniciar sesión para realizar esta acción.",
+        )
+    token = authorization.split(" ", 1)[1].strip()
+    decoded = decode_token(token)
+    if not decoded:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="La sesión expiró o el token no es válido.",
+        )
+    with get_conn() as conn:
+        user = conn.execute(
+            "SELECT id, nombre, email, rol, creado_en FROM usuarios WHERE id = ?;",
+            (decoded["user_id"],),
+        ).fetchone()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El usuario asociado a la sesión no existe.",
+        )
+    return dict(user)
+
+
+def row_to_profesional(row: sqlite3.Row) -> Dict[str, Any]:
     try:
-        inicio = datetime.strptime(
-            f"{fecha_str.strip()} {hora_str.strip()}", "%Y-%m-%d %H:%M"
-        )
-    except ValueError:
-        raise HTTPException(
-            status_code=400,
-            detail="El formato de fecha u hora no es válido.",
-        )
-
-    fin = inicio + timedelta(minutes=duracion_minutos)
-    return inicio, fin
-
-
-def validar_reglas_turno(
-    conn: sqlite3.Connection,
-    fecha_str: str,
-    hora_str: str,
-    duracion_minutos: int,
-    profesional: str,
-    excluir_id: Optional[int] = None,
-) -> None:
-    prof_limpio = profesional.strip().lower()
-    if not prof_limpio:
-        raise HTTPException(
-            status_code=400,
-            detail="Debés seleccionar un profesional registrado en el sistema.",
-        )
-
-    prof_fila = conn.execute(
-        """
-        SELECT id, nombre, disponibilidad_por_fecha, dias_trabajo
-        FROM profesionales
-        WHERE LOWER(TRIM(nombre)) = ?
-        """,
-        (prof_limpio,),
-    ).fetchone()
-    if not prof_fila:
-        raise HTTPException(
-            status_code=400,
-            detail="No podés agendar un turno porque el profesional no está cargado en el sistema.",
-        )
-
-    inicio, fin = parsear_inicio_fin(fecha_str, hora_str, duracion_minutos)
-
-    if inicio < datetime.now():
-        raise HTTPException(
-            status_code=400,
-            detail="No podés asignar un turno en una fecha u horario que ya pasó.",
-        )
-
-    minutos_desde_medianoche = inicio.hour * 60 + inicio.minute
-    minutos_fin = minutos_desde_medianoche + duracion_minutos
-    manana_inicio = 9 * 60
-    manana_fin = 13 * 60
-    tarde_inicio = 13 * 60
-    tarde_fin = 19 * 60
-
-    en_manana = manana_inicio <= minutos_desde_medianoche < manana_fin
-    en_tarde = tarde_inicio <= minutos_desde_medianoche < tarde_fin
-
-    if not (en_manana or en_tarde):
-        raise HTTPException(
-            status_code=400,
-            detail="El horario de inicio debe estar entre las 09:00 y las 13:00 (mañana) o entre las 13:00 y las 19:00 (tarde).",
-        )
-
-    if en_manana:
-        limite_manana = datetime(inicio.year, inicio.month, inicio.day, 13, 0)
-        if fin > limite_manana:
-            raise HTTPException(
-                status_code=400,
-                detail="Los turnos de la mañana no pueden extenderse más allá de las 13:00.",
-            )
-
-    if en_tarde:
-        limite_tarde = datetime(inicio.year, inicio.month, inicio.day, 19, 0)
-        if fin > limite_tarde:
-            raise HTTPException(
-                status_code=400,
-                detail="Los turnos de la tarde no pueden extenderse más allá de las 19:00 (cierre).",
-            )
-
-    prof_serializado = serializar_profesional(prof_fila)
-    disp_por_fecha = prof_serializado.get("disponibilidad_por_fecha") or {}
-    dias_trabajo = prof_serializado.get("dias_trabajo") or []
-    tiene_configuracion = bool(disp_por_fecha) or bool(dias_trabajo)
-    franjas_dia = disp_por_fecha.get(fecha_str.strip()) or []
-
-    if tiene_configuracion and not franjas_dia:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{prof_serializado['nombre']} no tiene horarios asignados para el día {fecha_str.strip()}.",
-        )
-
-    if franjas_dia:
-        entra_en_franja = any(
-            hora_a_minutos(f["desde"]) <= minutos_desde_medianoche
-            and minutos_fin <= hora_a_minutos(f["hasta"])
-            for f in franjas_dia
-        )
-        if not entra_en_franja:
-            franjas_texto = " · ".join(
-                f"{f['desde']} a {f['hasta']} hs" for f in franjas_dia
-            )
-            raise HTTPException(
-                status_code=400,
-                detail=f"{prof_serializado['nombre']} el {fecha_str.strip()} está disponible en: {franjas_texto}.",
-            )
-
-    query = """
-        SELECT id, fecha, hora, duracion_minutos, profesional
-        FROM turnos
-        WHERE fecha = ? AND LOWER(TRIM(profesional)) = ?
-    """
-    params: list = [fecha_str.strip(), prof_limpio]
-    if excluir_id is not None:
-        query += " AND id != ?"
-        params.append(excluir_id)
-
-    existentes = conn.execute(query, params).fetchall()
-    for fila in existentes:
-        ex_inicio, ex_fin = parsear_inicio_fin(
-            fila["fecha"], fila["hora"], int(fila["duracion_minutos"] or 30)
-        )
-        if inicio < ex_fin and fin > ex_inicio:
-            raise HTTPException(
-                status_code=409,
-                detail=f"El profesional ya tiene un turno asignado de {ex_inicio.strftime('%H:%M')} a {ex_fin.strftime('%H:%M')}.",
-            )
-
-
-@app.get("/profesionales", response_model=List[Profesional])
-def listar_profesionales():
-    with get_db() as conn:
-        filas = conn.execute(
-            """
-            SELECT id, nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
-            FROM profesionales
-            ORDER BY nombre ASC
-            """
-        ).fetchall()
-        return [serializar_profesional(fila) for fila in filas]
-
-
-@app.post("/profesionales", response_model=Profesional, status_code=201)
-def crear_profesional(prof: ProfesionalBase):
-    nombre_limpio = prof.nombre.strip()
-    if not nombre_limpio:
-        raise HTTPException(status_code=400, detail="El nombre del profesional es obligatorio.")
-
-    disp_raw = {
-        k: [{"desde": f.desde, "hasta": f.hasta} for f in v]
-        for k, v in prof.disponibilidad_por_fecha.items()
+        disp = json.loads(row["disponibilidad_por_fecha"] or "{}")
+    except Exception:
+        disp = {}
+    try:
+        dias = json.loads(row["dias_trabajo"] or "[]")
+    except Exception:
+        dias = []
+    return {
+        "id": row["id"],
+        "nombre": row["nombre"],
+        "especialidad": row["especialidad"],
+        "telefono": row["telefono"],
+        "disponibilidad_por_fecha": disp,
+        "dias_trabajo": dias,
     }
-    disp_limpia, dias_limpios = normalizar_disponibilidad(disp_raw, prof.dias_trabajo)
 
-    with get_db() as conn:
+
+def row_to_turno(row: sqlite3.Row, es_admin: bool) -> Dict[str, Any]:
+    item: Dict[str, Any] = {
+        "id": row["id"],
+        "nombre": row["nombre"],
+        "telefono": row["telefono"],
+        "fecha": row["fecha"],
+        "hora": row["hora"],
+        "duracion_minutos": row["duracion_minutos"],
+        "profesional": row["profesional"],
+        "prestacion": row["prestacion"],
+        "valor": row["valor"],
+        "pago_profesional": row["pago_profesional"],
+        "medio_pago": row["medio_pago"],
+        "estado": row["estado"],
+        "aviso": row["aviso"],
+        "observaciones": row["observaciones"] or "",
+        "dni": row["dni"] or "",
+        "tiene_obra_social": bool(row["tiene_obra_social"]),
+        "obra_social": row["obra_social"],
+        "plan": row["plan"],
+        "nro_afiliado": row["nro_afiliado"],
+        "creado_en": row["creado_en"],
+    }
+    if es_admin:
+        item["creado_por_id"] = row["creado_por_id"]
+        item["creado_por_nombre"] = row["creado_por_nombre"]
+        item["editado_por_nombre"] = row["editado_por_nombre"]
+    return item
+
+
+# --- Rutas Auth ---
+@app.post("/auth/register", status_code=status.HTTP_201_CREATED)
+def register(data: RegisterRequest) -> Dict[str, Any]:
+    email_limpio = data.email.strip().lower()
+    nombre_limpio = data.nombre.strip()
+    if len(nombre_limpio) < 2:
+        raise HTTPException(status_code=400, detail="Ingresá un nombre de al menos 2 caracteres.")
+    if "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Ingresá un correo electrónico válido.")
+    if len(data.password) < 4:
+        raise HTTPException(
+            status_code=400, detail="La contraseña debe tener al menos 4 caracteres."
+        )
+
+    rol_solicitado = (data.rol or "recepcion").strip().lower()
+    if rol_solicitado not in ROLES_VALIDOS:
+        rol_solicitado = "recepcion"
+    rol_final = "recepcion" if rol_solicitado != "admin" else "recepcion"
+
+    with get_conn() as conn:
         existente = conn.execute(
-            "SELECT id FROM profesionales WHERE LOWER(TRIM(nombre)) = LOWER(?)",
-            (nombre_limpio,),
+            "SELECT id FROM usuarios WHERE email = ?;", (email_limpio,)
         ).fetchone()
         if existente:
             raise HTTPException(
-                status_code=409,
-                detail="Ya existe un profesional registrado con ese nombre.",
+                status_code=409, detail="Ya existe una cuenta registrada con ese correo."
             )
 
-        cursor = conn.execute(
+        ahora_iso = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
             """
-            INSERT INTO profesionales (
-                nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
-            )
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
+            VALUES (?, ?, ?, ?, ?);
             """,
-            (
-                nombre_limpio,
-                prof.especialidad.strip(),
-                prof.telefono.strip(),
-                json.dumps(disp_limpia),
-                json.dumps(dias_limpios),
-            ),
+            (nombre_limpio, email_limpio, hash_password(data.password), rol_final, ahora_iso),
         )
         conn.commit()
-        nuevo_id = cursor.lastrowid
-        fila = conn.execute(
-            """
-            SELECT id, nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
-            FROM profesionales
-            WHERE id = ?
-            """,
-            (nuevo_id,),
-        ).fetchone()
-        return serializar_profesional(fila)
+        user_id = cur.lastrowid
 
-
-@app.put("/profesionales/{prof_id}", response_model=Profesional)
-def actualizar_profesional(prof_id: int, prof: ProfesionalBase):
-    nombre_limpio = prof.nombre.strip()
-    if not nombre_limpio:
-        raise HTTPException(status_code=400, detail="El nombre del profesional es obligatorio.")
-
-    disp_raw = {
-        k: [{"desde": f.desde, "hasta": f.hasta} for f in v]
-        for k, v in prof.disponibilidad_por_fecha.items()
+    usuario = {
+        "id": user_id,
+        "nombre": nombre_limpio,
+        "email": email_limpio,
+        "rol": rol_final,
     }
-    disp_limpia, dias_limpios = normalizar_disponibilidad(disp_raw, prof.dias_trabajo)
+    token = create_token(user_id, rol_final)
+    return {"access_token": token, "token_type": "bearer", "usuario": usuario}
 
-    with get_db() as conn:
-        existente = conn.execute(
-            "SELECT id FROM profesionales WHERE id = ?", (prof_id,)
+
+@app.post("/auth/login")
+def login(data: LoginRequest) -> Dict[str, Any]:
+    email_limpio = data.email.strip().lower()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, nombre, email, password_hash, rol FROM usuarios WHERE email = ?;",
+            (email_limpio,),
         ).fetchone()
-        if not existente:
-            raise HTTPException(status_code=404, detail="Profesional no encontrado.")
 
+    if not row or not verify_password(data.password, row["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Correo o contraseña incorrectos.",
+        )
+
+    usuario = {
+        "id": row["id"],
+        "nombre": row["nombre"],
+        "email": row["email"],
+        "rol": row["rol"],
+    }
+    token = create_token(row["id"], row["rol"])
+    return {"access_token": token, "token_type": "bearer", "usuario": usuario}
+
+
+@app.get("/auth/me")
+def me(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    return {"usuario": current_user}
+
+
+# --- Rutas Profesionales ---
+@app.get("/profesionales")
+def listar_profesionales(_: Dict[str, Any] = Depends(get_current_user)) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM profesionales ORDER BY nombre ASC;").fetchall()
+    return [row_to_profesional(r) for r in rows]
+
+
+@app.post("/profesionales", status_code=status.HTTP_201_CREATED)
+def crear_profesional(
+    payload: ProfesionalIn, _: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, Any]:
+    nombre_limpio = payload.nombre.strip()
+    if not nombre_limpio:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio.")
+
+    disp_json = json.dumps(
+        {k: [f.model_dump() for f in v] for k, v in payload.disponibilidad_por_fecha.items()}
+    )
+    dias_json = json.dumps(payload.dias_trabajo or sorted(payload.disponibilidad_por_fecha.keys()))
+
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO profesionales (nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo)
+            VALUES (?, ?, ?, ?, ?);
+            """,
+            (nombre_limpio, payload.especialidad.strip(), payload.telefono.strip(), disp_json, dias_json),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM profesionales WHERE id = ?;", (cur.lastrowid,)
+        ).fetchone()
+    return row_to_profesional(row)
+
+
+@app.put("/profesionales/{prof_id}")
+def actualizar_profesional(
+    prof_id: int,
+    payload: ProfesionalIn,
+    _: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    nombre_limpio = payload.nombre.strip()
+    if not nombre_limpio:
+        raise HTTPException(status_code=400, detail="El nombre es obligatorio.")
+
+    disp_json = json.dumps(
+        {k: [f.model_dump() for f in v] for k, v in payload.disponibilidad_por_fecha.items()}
+    )
+    dias_json = json.dumps(payload.dias_trabajo or sorted(payload.disponibilidad_por_fecha.keys()))
+
+    with get_conn() as conn:
+        existe = conn.execute("SELECT id FROM profesionales WHERE id = ?;", (prof_id,)).fetchone()
+        if not existe:
+            raise HTTPException(status_code=404, detail="Profesional no encontrado.")
         conn.execute(
             """
             UPDATE profesionales
-            SET nombre = ?, especialidad = ?, telefono = ?,
-                disponibilidad_por_fecha = ?, dias_trabajo = ?
-            WHERE id = ?
+            SET nombre = ?, especialidad = ?, telefono = ?, disponibilidad_por_fecha = ?, dias_trabajo = ?
+            WHERE id = ?;
             """,
             (
                 nombre_limpio,
-                prof.especialidad.strip(),
-                prof.telefono.strip(),
-                json.dumps(disp_limpia),
-                json.dumps(dias_limpios),
+                payload.especialidad.strip(),
+                payload.telefono.strip(),
+                disp_json,
+                dias_json,
                 prof_id,
             ),
         )
         conn.commit()
-
-        fila = conn.execute(
-            """
-            SELECT id, nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo
-            FROM profesionales
-            WHERE id = ?
-            """,
-            (prof_id,),
-        ).fetchone()
-        return serializar_profesional(fila)
+        row = conn.execute("SELECT * FROM profesionales WHERE id = ?;", (prof_id,)).fetchone()
+    return row_to_profesional(row)
 
 
 @app.delete("/profesionales/{prof_id}")
-def eliminar_profesional(prof_id: int):
-    with get_db() as conn:
-        cursor = conn.execute("DELETE FROM profesionales WHERE id = ?", (prof_id,))
+def eliminar_profesional(
+    prof_id: int, _: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, str]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM profesionales WHERE id = ?;", (prof_id,))
         conn.commit()
-        if cursor.rowcount == 0:
+        if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Profesional no encontrado.")
-        return {"mensaje": "Profesional eliminado correctamente"}
+    return {"status": "ok"}
 
 
-@app.get("/turnos", response_model=List[Turno])
-def listar_turnos():
-    with get_db() as conn:
-        filas = conn.execute(
-            """
-            SELECT id, nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
-                   prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                   tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
-            FROM turnos
-            ORDER BY fecha ASC, hora ASC
-            """
-        ).fetchall()
-        return [dict(fila) for fila in filas]
+# --- Rutas Turnos ---
+@app.get("/turnos")
+def listar_turnos(current_user: Dict[str, Any] = Depends(get_current_user)) -> List[Dict[str, Any]]:
+    es_admin = current_user.get("rol") == "admin"
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM turnos ORDER BY fecha ASC, hora ASC, id ASC;").fetchall()
+    return [row_to_turno(r, es_admin=es_admin) for r in rows]
 
 
-@app.post("/turnos", response_model=Turno, status_code=201)
-def crear_turno(turno: TurnoCrear):
-    with get_db() as conn:
-        validar_reglas_turno(
-            conn=conn,
-            fecha_str=turno.fecha,
-            hora_str=turno.hora,
-            duracion_minutos=turno.duracion_minutos,
-            profesional=turno.profesional,
-        )
+@app.post("/turnos", status_code=status.HTTP_201_CREATED)
+def crear_turno(
+    payload: TurnoIn, current_user: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, Any]:
+    if payload.medio_pago not in MEDIOS_PAGO_VALIDOS:
+        raise HTTPException(status_code=400, detail="Medio de pago inválido.")
+    if payload.estado not in ESTADOS_VALIDOS:
+        raise HTTPException(status_code=400, detail="Estado de turno inválido.")
+    if payload.aviso not in AVISOS_VALIDOS:
+        raise HTTPException(status_code=400, detail="Tipo de aviso inválido.")
 
-        tiene_os_int, os_limpia, plan_limpio, afiliado_limpio = normalizar_obra_social(
-            turno.tiene_obra_social,
-            turno.obra_social,
-            turno.plan,
-            turno.nro_afiliado,
-        )
+    ahora_iso = datetime.now(timezone.utc).isoformat()
+    creado_por_id = current_user["id"]
+    creado_por_nombre = current_user["nombre"]
 
-        cursor = conn.execute(
+    with get_conn() as conn:
+        cur = conn.execute(
             """
             INSERT INTO turnos (
-                nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
+                nombre, telefono, fecha, hora, duracion_minutos, profesional,
                 prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
+                observaciones, dni, tiene_obra_social, obra_social, plan, nro_afiliado,
+                creado_por_id, creado_por_nombre, creado_en, editado_por_nombre
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);
             """,
             (
-                turno.nombre.strip(),
-                turno.telefono.strip(),
-                turno.dni.strip(),
-                turno.fecha.strip(),
-                turno.hora.strip(),
-                turno.duracion_minutos,
-                turno.profesional.strip(),
-                turno.prestacion.strip(),
-                turno.valor,
-                turno.pago_profesional,
-                turno.medio_pago,
-                turno.estado,
-                turno.aviso,
-                tiene_os_int,
-                os_limpia,
-                plan_limpio,
-                afiliado_limpio,
-                turno.observaciones.strip(),
+                payload.nombre.strip(),
+                payload.telefono.strip(),
+                payload.fecha,
+                payload.hora,
+                int(payload.duracion_minutos or 30),
+                payload.profesional.strip(),
+                payload.prestacion.strip(),
+                float(payload.valor or 0),
+                float(payload.pago_profesional or 0),
+                payload.medio_pago,
+                payload.estado,
+                payload.aviso,
+                payload.observaciones or "",
+                payload.dni.strip(),
+                1 if payload.tiene_obra_social else 0,
+                payload.obra_social,
+                payload.plan,
+                payload.nro_afiliado,
+                creado_por_id,
+                creado_por_nombre,
+                ahora_iso,
             ),
         )
         conn.commit()
-        nuevo_id = cursor.lastrowid
-        fila = conn.execute(
-            """
-            SELECT id, nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
-                   prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                   tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
-            FROM turnos
-            WHERE id = ?
-            """,
-            (nuevo_id,),
-        ).fetchone()
-        return dict(fila)
+        row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (cur.lastrowid,)).fetchone()
+
+    es_admin = current_user.get("rol") == "admin"
+    return row_to_turno(row, es_admin=es_admin)
 
 
-@app.put("/turnos/{turno_id}", response_model=Turno)
-def actualizar_turno(turno_id: int, turno: TurnoActualizar):
-    with get_db() as conn:
-        existente = conn.execute(
-            "SELECT id FROM turnos WHERE id = ?", (turno_id,)
-        ).fetchone()
+@app.put("/turnos/{turno_id}")
+def actualizar_turno(
+    turno_id: int,
+    payload: TurnoUpdate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    with get_conn() as conn:
+        existente = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
         if not existente:
             raise HTTPException(status_code=404, detail="Turno no encontrado.")
 
-        validar_reglas_turno(
-            conn=conn,
-            fecha_str=turno.fecha,
-            hora_str=turno.hora,
-            duracion_minutos=turno.duracion_minutos,
-            profesional=turno.profesional,
-            excluir_id=turno_id,
-        )
-
-        tiene_os_int, os_limpia, plan_limpio, afiliado_limpio = normalizar_obra_social(
-            turno.tiene_obra_social,
-            turno.obra_social,
-            turno.plan,
-            turno.nro_afiliado,
-        )
+        creado_por_id = existente["creado_por_id"]
+        creado_por_nombre = existente["creado_por_nombre"] or current_user["nombre"]
 
         conn.execute(
             """
             UPDATE turnos
-            SET nombre = ?, telefono = ?, dni = ?, fecha = ?, hora = ?,
-                duracion_minutos = ?, profesional = ?, prestacion = ?, valor = ?,
-                pago_profesional = ?, medio_pago = ?, estado = ?, aviso = ?,
+            SET nombre = ?, telefono = ?, fecha = ?, hora = ?, duracion_minutos = ?,
+                profesional = ?, prestacion = ?, valor = ?, pago_profesional = ?,
+                medio_pago = ?, estado = ?, aviso = ?, observaciones = ?, dni = ?,
                 tiene_obra_social = ?, obra_social = ?, plan = ?, nro_afiliado = ?,
-                observaciones = ?
-            WHERE id = ?
+                creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?
+            WHERE id = ?;
             """,
             (
-                turno.nombre.strip(),
-                turno.telefono.strip(),
-                turno.dni.strip(),
-                turno.fecha.strip(),
-                turno.hora.strip(),
-                turno.duracion_minutos,
-                turno.profesional.strip(),
-                turno.prestacion.strip(),
-                turno.valor,
-                turno.pago_profesional,
-                turno.medio_pago,
-                turno.estado,
-                turno.aviso or "Por confirmar",
-                tiene_os_int,
-                os_limpia,
-                plan_limpio,
-                afiliado_limpio,
-                turno.observaciones.strip(),
+                payload.nombre.strip(),
+                payload.telefono.strip(),
+                payload.fecha,
+                payload.hora,
+                int(payload.duracion_minutos or 30),
+                payload.profesional.strip(),
+                payload.prestacion.strip(),
+                float(payload.valor or 0),
+                float(payload.pago_profesional or 0),
+                payload.medio_pago,
+                payload.estado,
+                payload.aviso,
+                payload.observaciones or "",
+                payload.dni.strip(),
+                1 if payload.tiene_obra_social else 0,
+                payload.obra_social,
+                payload.plan,
+                payload.nro_afiliado,
+                creado_por_id,
+                creado_por_nombre,
+                current_user["nombre"],
                 turno_id,
             ),
         )
         conn.commit()
+        row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
 
-        fila = conn.execute(
-            """
-            SELECT id, nombre, telefono, dni, fecha, hora, duracion_minutos, profesional,
-                   prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                   tiene_obra_social, obra_social, plan, nro_afiliado, observaciones
-            FROM turnos
-            WHERE id = ?
-            """,
-            (turno_id,),
-        ).fetchone()
-        return dict(fila)
+    es_admin = current_user.get("rol") == "admin"
+    return row_to_turno(row, es_admin=es_admin)
 
 
 @app.delete("/turnos/{turno_id}")
-def eliminar_turno(turno_id: int):
-    with get_db() as conn:
-        cursor = conn.execute("DELETE FROM turnos WHERE id = ?", (turno_id,))
+def eliminar_turno(
+    turno_id: int, _: Dict[str, Any] = Depends(get_current_user)
+) -> Dict[str, str]:
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM turnos WHERE id = ?;", (turno_id,))
         conn.commit()
-        if cursor.rowcount == 0:
+        if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Turno no encontrado.")
-        return {"mensaje": "Turno eliminado correctamente"}
+    return {"status": "ok"}

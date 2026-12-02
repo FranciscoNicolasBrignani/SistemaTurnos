@@ -44,8 +44,8 @@ const DURACIONES_OPCIONES = [
   { minutos: 20, etiqueta: '20 minutos' },
   { minutos: 30, etiqueta: '30 minutos' },
   { minutos: 60, etiqueta: '1 hora' },
-  { minutos: 75, etiqueta: '1 hora y cuarto' },
   { minutos: 90, etiqueta: '1 hora y media' },
+  { minutos: 75, etiqueta: '1 hora y cuarto' },
   { minutos: 120, etiqueta: '2 horas' },
 ] as const;
 
@@ -66,7 +66,6 @@ const MESES_ES = [
   'Diciembre',
 ] as const;
 
-// Grilla completa de horarios de la mañana (09:00 a 12:30)
 const SLOTS_MANANA = [
   '09:00',
   '09:30',
@@ -78,7 +77,6 @@ const SLOTS_MANANA = [
   '12:30',
 ] as const;
 
-// Grilla completa de horarios de la tarde (13:00 a 18:30, cierre a las 19:00)
 const SLOTS_TARDE = [
   '13:00',
   '13:30',
@@ -94,10 +92,24 @@ const SLOTS_TARDE = [
   '18:30',
 ] as const;
 
+const API_BASE = 'http://127.0.0.1:8000';
+const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
+const STORAGE_RECORDATORIOS_KEY = 'recordatorios_falta_pago_v1';
+const STORAGE_SESION_KEY = 'agenda_sesion_usuario_v1';
+
 type MedioPago = (typeof MEDIOS_PAGO)[number];
 type EstadoTurno = (typeof ESTADOS)[number];
 type AvisoAlta = (typeof AVISOS_ALTA)[number];
 type AvisoTurno = (typeof AVISOS_TODOS)[number];
+type RolUsuario = 'admin' | 'recepcion';
+
+interface UsuarioSesion {
+  id: number;
+  nombre: string;
+  email: string;
+  rol: RolUsuario;
+  token: string;
+}
 
 interface FranjaHoraria {
   desde: string;
@@ -126,6 +138,10 @@ interface Turno {
   obra_social?: string | null;
   plan?: string | null;
   nro_afiliado?: string | null;
+  creado_por_id?: number | null;
+  creado_por_nombre?: string | null;
+  creado_en?: string | null;
+  editado_por_nombre?: string | null;
 }
 
 interface Profesional {
@@ -135,6 +151,12 @@ interface Profesional {
   telefono: string;
   disponibilidad_por_fecha: DisponibilidadPorFecha;
   dias_trabajo: string[];
+}
+
+interface RegistroRecordatorio {
+  turnoId: number;
+  registradoEnMs: number;
+  descartado: boolean;
 }
 
 type FilaFranja =
@@ -151,6 +173,32 @@ type FilaFranja =
     slot: string;
     ocupadoReal: boolean;
   };
+
+const formatearErrorApi = (detail: unknown, fallback: string): string => {
+  if (typeof detail === 'string' && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const mensajes = detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item === 'object' && 'msg' in item) {
+          const campo =
+            'loc' in item && Array.isArray(item.loc)
+              ? item.loc[item.loc.length - 1]
+              : '';
+          return campo ? `${String(campo)}: ${String(item.msg)}` : String(item.msg);
+        }
+        return '';
+      })
+      .filter(Boolean);
+    if (mensajes.length > 0) return mensajes.join(' · ');
+  }
+  if (detail && typeof detail === 'object' && 'msg' in detail) {
+    return String((detail as { msg?: unknown }).msg || fallback);
+  }
+  return fallback;
+};
 
 const slugClase = (texto: string): string =>
   texto
@@ -233,6 +281,70 @@ const formatearMoneda = (monto: number): string => {
 const formatearFranjasDia = (franjas?: FranjaHoraria[]): string => {
   if (!franjas || franjas.length === 0) return 'Sin horario asignado';
   return franjas.map((f) => `${f.desde} a ${f.hasta} hs`).join(' · ');
+};
+
+const leerSesionStorage = (): UsuarioSesion | null => {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_SESION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.token && parsed.nombre ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const guardarSesionStorage = (sesion: UsuarioSesion | null) => {
+  try {
+    if (sesion) {
+      window.localStorage.setItem(STORAGE_SESION_KEY, JSON.stringify(sesion));
+    } else {
+      window.localStorage.removeItem(STORAGE_SESION_KEY);
+    }
+  } catch (error) {
+    console.error('Error al guardar sesión:', error);
+  }
+};
+
+const leerRecordatoriosStorage = (): Record<string, RegistroRecordatorio> => {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_RECORDATORIOS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const guardarRecordatoriosStorage = (data: Record<string, RegistroRecordatorio>) => {
+  try {
+    window.localStorage.setItem(STORAGE_RECORDATORIOS_KEY, JSON.stringify(data));
+  } catch (error) {
+    console.error('No se pudieron guardar los recordatorios en localStorage:', error);
+  }
+};
+
+const construirUrlWhatsApp = (telefonoRaw: string, turno: Turno): string => {
+  const digitos = (telefonoRaw || '').replace(/\D+/g, '');
+  const telefonoNormalizado = digitos.startsWith('549')
+    ? digitos
+    : digitos.startsWith('54')
+      ? `549${digitos.slice(2)}`
+      : digitos
+        ? `549${digitos}`
+        : '';
+
+  const texto = `Hola ${turno.nombre}, te escribimos desde recepción por tu turno del ${formatearFecha(
+    turno.fecha
+  )} a las ${turno.hora} hs (${turno.prestacion || 'consulta'}). Vimos que figura pendiente de pago (${formatearMoneda(
+    turno.valor
+  )}). ¿Podés confirmarnos o enviarnos el comprobante?`;
+
+  if (!telefonoNormalizado) {
+    return `https://wa.me/?text=${encodeURIComponent(texto)}`;
+  }
+  return `https://wa.me/${telefonoNormalizado}?text=${encodeURIComponent(texto)}`;
 };
 
 const validarDisponibilidadPorFecha = (
@@ -327,8 +439,25 @@ function App() {
   const hoyDate = useMemo(() => new Date(), []);
   const hoyISO = useMemo(() => obtenerHoyISO(), []);
 
+  // Autenticación y sesión
+  const [sesion, setSesion] = useState<UsuarioSesion | null>(() => leerSesionStorage());
+  const [modoAuth, setModoAuth] = useState<'login' | 'register'>('login');
+  const [authNombre, setAuthNombre] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [cargandoAuth, setCargandoAuth] = useState(false);
+
+  const esAdmin = sesion?.rol === 'admin';
+
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [profesionales, setProfesionales] = useState<Profesional[]>([]);
+
+  // Recordatorios de turnos registrados con "Falta pagar" tras 2 horas
+  const [registrosRecordatorio, setRegistrosRecordatorio] = useState<
+    Record<string, RegistroRecordatorio>
+  >(() => leerRecordatoriosStorage());
+  const [ahoraTickMs, setAhoraTickMs] = useState<number>(() => Date.now());
 
   // Formulario de nuevo turno
   const [nombre, setNombre] = useState('');
@@ -383,6 +512,7 @@ function App() {
   const [filtroMedioPago, setFiltroMedioPago] = useState<string>('TODOS');
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
   const [filtroAviso, setFiltroAviso] = useState<string>('TODOS');
+  const [filtroRecepcionista, setFiltroRecepcionista] = useState<string>('TODOS');
 
   const [modalAbierto, setModalAbierto] = useState(false);
   const [turnoEditando, setTurnoEditando] = useState<Turno | null>(null);
@@ -390,19 +520,51 @@ function App() {
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
 
-  const obtenerTurnos = async () => {
+  const authHeaders = useMemo((): Record<string, string> => {
+    return sesion?.token ? { Authorization: `Bearer ${sesion.token}` } : {};
+  }, [sesion]);
+
+  const cerrarSesion = () => {
+    guardarSesionStorage(null);
+    setSesion(null);
+    setTurnos([]);
+    setProfesionales([]);
+    setFiltroRecepcionista('TODOS');
+    setAuthError(null);
+  };
+
+  const obtenerTurnos = async (tokenOverride?: string): Promise<Turno[]> => {
+    const token = tokenOverride || sesion?.token;
+    if (!token) return [];
     try {
-      const response = await fetch('http://127.0.0.1:8000/turnos');
+      const response = await fetch(`${API_BASE}/turnos`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.status === 401) {
+        cerrarSesion();
+        return [];
+      }
       const data = await response.json();
-      setTurnos(Array.isArray(data) ? data : []);
+      const lista = Array.isArray(data) ? data : [];
+      setTurnos(lista);
+      return lista;
     } catch (error) {
       console.error('Error con la carga de turnos', error);
+      return [];
     }
   };
 
-  const obtenerProfesionales = async () => {
+  const obtenerProfesionales = async (tokenOverride?: string) => {
+    const token = tokenOverride || sesion?.token;
+    if (!token) return;
     try {
-      const response = await fetch('http://127.0.0.1:8000/profesionales');
+      const response = await fetch(`${API_BASE}/profesionales`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.status === 401) {
+        cerrarSesion();
+        return;
+      }
       const data = await response.json();
       setProfesionales(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -411,8 +573,20 @@ function App() {
   };
 
   useEffect(() => {
-    obtenerTurnos();
-    obtenerProfesionales();
+    if (!sesion?.token) return;
+    obtenerTurnos(sesion.token);
+    obtenerProfesionales(sesion.token);
+  }, [sesion?.token]);
+
+  useEffect(() => {
+    guardarRecordatoriosStorage(registrosRecordatorio);
+  }, [registrosRecordatorio]);
+
+  useEffect(() => {
+    const intervalo = window.setInterval(() => {
+      setAhoraTickMs(Date.now());
+    }, 30000);
+    return () => window.clearInterval(intervalo);
   }, []);
 
   useEffect(() => {
@@ -424,6 +598,152 @@ function App() {
 
     return () => window.clearTimeout(timer);
   }, [mensajeExito]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setCargandoAuth(true);
+
+    const url =
+      modoAuth === 'login' ? `${API_BASE}/auth/login` : `${API_BASE}/auth/register`;
+
+    const payload =
+      modoAuth === 'login'
+        ? { email: authEmail.trim(), password: authPassword }
+        : {
+          nombre: authNombre.trim(),
+          email: authEmail.trim(),
+          password: authPassword,
+          rol: 'recepcion',
+        };
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok || !data?.access_token) {
+        setAuthError(
+          formatearErrorApi(
+            data?.detail,
+            'No se pudo iniciar sesión o registrar. Revisá los datos.'
+          )
+        );
+        setCargandoAuth(false);
+        return;
+      }
+
+      const nuevaSesion: UsuarioSesion = {
+        id: data.usuario?.id ?? 0,
+        nombre: data.usuario?.nombre ?? authNombre.trim() ?? authEmail.trim(),
+        email: data.usuario?.email ?? authEmail.trim(),
+        rol: data.usuario?.rol === 'admin' ? 'admin' : 'recepcion',
+        token: data.access_token,
+      };
+
+      guardarSesionStorage(nuevaSesion);
+      setSesion(nuevaSesion);
+      setAuthPassword('');
+      setAuthNombre('');
+    } catch (error) {
+      console.error('Error en autenticación:', error);
+      setAuthError('No se pudo conectar con el servidor.');
+    } finally {
+      setCargandoAuth(false);
+    }
+  };
+
+  const registrarRecordatorioNoPago = (turnoId: number, registradoEnMs = Date.now()) => {
+    setRegistrosRecordatorio((prev) => ({
+      ...prev,
+      [String(turnoId)]: {
+        turnoId,
+        registradoEnMs,
+        descartado: false,
+      },
+    }));
+  };
+
+  const eliminarRecordatorioTurno = (turnoId: number) => {
+    setRegistrosRecordatorio((prev) => {
+      const copia = { ...prev };
+      delete copia[String(turnoId)];
+      return copia;
+    });
+  };
+
+  const descartarRecordatorioTurno = (turnoId: number) => {
+    setRegistrosRecordatorio((prev) => {
+      const actual = prev[String(turnoId)];
+      if (!actual) return prev;
+      return {
+        ...prev,
+        [String(turnoId)]: {
+          ...actual,
+          descartado: true,
+        },
+      };
+    });
+  };
+
+  const recordatoriosPendientes2Horas = useMemo(() => {
+    return turnos.filter((t) => {
+      if (t.estado !== 'Falta pagar') return false;
+      const reg = registrosRecordatorio[String(t.id)];
+      if (!reg || reg.descartado) return false;
+      return ahoraTickMs - reg.registradoEnMs >= DOS_HORAS_MS;
+    });
+  }, [turnos, registrosRecordatorio, ahoraTickMs]);
+
+  const marcarTurnoComoPagadoRapido = async (turno: Turno) => {
+    setMensajeError(null);
+    setMensajeExito(null);
+    const tieneOS = Boolean(turno.tiene_obra_social);
+    const payload = {
+      nombre: turno.nombre,
+      telefono: turno.telefono,
+      dni: turno.dni || '',
+      fecha: turno.fecha,
+      hora: turno.hora,
+      duracion_minutos: turno.duracion_minutos || 30,
+      profesional: turno.profesional,
+      prestacion: turno.prestacion,
+      valor: turno.valor,
+      pago_profesional: turno.pago_profesional,
+      medio_pago: turno.medio_pago,
+      estado: 'Pago' as EstadoTurno,
+      aviso: turno.aviso,
+      tiene_obra_social: tieneOS,
+      obra_social: tieneOS ? turno.obra_social?.trim() || null : null,
+      plan: tieneOS ? turno.plan?.trim() || null : null,
+      nro_afiliado: tieneOS ? turno.nro_afiliado?.trim() || null : null,
+      observaciones: turno.observaciones || '',
+    };
+
+    try {
+      const response = await fetch(`${API_BASE}/turnos/${turno.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(payload),
+      });
+      if (response.ok) {
+        eliminarRecordatorioTurno(turno.id);
+        setMensajeExito(`Turno de ${turno.nombre} marcado como Pago.`);
+        obtenerTurnos();
+      } else {
+        const errData = await response.json().catch(() => null);
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo actualizar el estado del turno.')
+        );
+      }
+    } catch (error) {
+      console.error('Error al actualizar estado a Pago:', error);
+      setMensajeError('No se pudo conectar con el servidor.');
+    }
+  };
 
   const profesionalesRegistradosNombres = useMemo(() => {
     return profesionales
@@ -439,6 +759,16 @@ function App() {
     });
     return Array.from(setProfs).sort((a, b) => a.localeCompare(b, 'es'));
   }, [profesionalesRegistradosNombres, turnos]);
+
+  const recepcionistasUnicas = useMemo(() => {
+    const setUsers = new Set<string>();
+    turnos.forEach((t) => {
+      if (t.creado_por_nombre?.trim()) {
+        setUsers.add(t.creado_por_nombre.trim());
+      }
+    });
+    return Array.from(setUsers).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [turnos]);
 
   const buscarProfesionalRegistrado = (nombreProf: string): Profesional | undefined => {
     const limpio = nombreProf.trim().toLowerCase();
@@ -734,14 +1064,14 @@ function App() {
     };
 
     const url = editandoProfId
-      ? `http://127.0.0.1:8000/profesionales/${editandoProfId}`
-      : 'http://127.0.0.1:8000/profesionales';
+      ? `${API_BASE}/profesionales/${editandoProfId}`
+      : `${API_BASE}/profesionales`;
     const method = editandoProfId ? 'PUT' : 'POST';
 
     try {
       const response = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(payload),
       });
 
@@ -758,7 +1088,9 @@ function App() {
         obtenerProfesionales();
       } else {
         const errData = await response.json().catch(() => null);
-        setMensajeError(errData?.detail || 'No se pudo guardar el profesional.');
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo guardar el profesional.')
+        );
       }
     } catch (error) {
       console.error('Error al guardar profesional:', error);
@@ -770,8 +1102,9 @@ function App() {
     setMensajeError(null);
     setMensajeExito(null);
     try {
-      const response = await fetch(`http://127.0.0.1:8000/profesionales/${id}`, {
+      const response = await fetch(`${API_BASE}/profesionales/${id}`, {
         method: 'DELETE',
+        headers: { ...authHeaders },
       });
       if (response.ok) {
         if (editandoProfId === id) {
@@ -785,7 +1118,10 @@ function App() {
         setMensajeExito('Profesional eliminado.');
         obtenerProfesionales();
       } else {
-        setMensajeError('No se pudo eliminar el profesional.');
+        const errData = await response.json().catch(() => null);
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo eliminar el profesional.')
+        );
       }
     } catch (error) {
       console.error('Error al eliminar profesional:', error);
@@ -869,12 +1205,18 @@ function App() {
       const coincideEstado =
         filtroEstado === 'TODOS' || t.estado === filtroEstado;
       const coincideAviso = filtroAviso === 'TODOS' || t.aviso === filtroAviso;
+      const coincideRecepcionista =
+        !esAdmin ||
+        filtroRecepcionista === 'TODOS' ||
+        (t.creado_por_nombre || '').trim().toLowerCase() ===
+          filtroRecepcionista.toLowerCase();
       return (
         mismaFecha &&
         mismoProf &&
         coincideMedio &&
         coincideEstado &&
-        coincideAviso
+        coincideAviso &&
+        coincideRecepcionista
       );
     });
   }, [
@@ -884,6 +1226,8 @@ function App() {
     filtroMedioPago,
     filtroEstado,
     filtroAviso,
+    esAdmin,
+    filtroRecepcionista,
   ]);
 
   const turnosOcupadosBase = useMemo(() => {
@@ -901,14 +1245,19 @@ function App() {
     setMensajeExito(null);
 
     try {
-      const response = await fetch(`http://127.0.0.1:8000/turnos/${id}`, {
+      const response = await fetch(`${API_BASE}/turnos/${id}`, {
         method: 'DELETE',
+        headers: { ...authHeaders },
       });
       if (response.ok) {
+        eliminarRecordatorioTurno(id);
         setMensajeExito('Turno eliminado correctamente.');
         obtenerTurnos();
       } else {
-        setMensajeError('No se pudo eliminar el turno.');
+        const errData = await response.json().catch(() => null);
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo eliminar el turno.')
+        );
       }
     } catch (error) {
       console.error('Error al eliminar el turno', error);
@@ -962,13 +1311,22 @@ function App() {
       observaciones: turnoEditando.observaciones || '',
     };
     try {
-      const response = await fetch(`http://127.0.0.1:8000/turnos/${id}`, {
+      const response = await fetch(`${API_BASE}/turnos/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(turnoActualizado),
       });
 
       if (response.ok) {
+        if (turnoEditando.estado === 'Pago') {
+          eliminarRecordatorioTurno(id);
+        } else if (
+          turnoEditando.estado === 'Falta pagar' &&
+          !registrosRecordatorio[String(id)]
+        ) {
+          registrarRecordatorioNoPago(id);
+        }
+
         setModalAbierto(false);
         setTurnoEditando(null);
         setMensajeError(null);
@@ -976,7 +1334,9 @@ function App() {
         obtenerTurnos();
       } else {
         const errData = await response.json().catch(() => null);
-        setMensajeError(errData?.detail || 'No se pudo editar el turno.');
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo editar el turno.')
+        );
       }
     } catch (error) {
       console.error('Error al editar el turno', error);
@@ -1052,16 +1412,40 @@ function App() {
       obra_social: tieneObraSocial ? obraSocial.trim() || null : null,
       plan: tieneObraSocial ? plan.trim() || null : null,
       nro_afiliado: tieneObraSocial ? nroAfiliado.trim() || null : null,
+      creado_por_id: sesion?.id ?? null,
+      creado_por_nombre: sesion?.nombre ?? null,
     };
 
+    const momentoRegistroMs = Date.now();
+
     try {
-      const response = await fetch('http://127.0.0.1:8000/turnos', {
+      const response = await fetch(`${API_BASE}/turnos`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(nuevoTurno),
       });
 
       if (response.ok) {
+        const creadoData = await response.json().catch(() => null);
+        const turnosFrescos = await obtenerTurnos();
+
+        if (estado === 'Falta pagar') {
+          let idCreado: number | undefined =
+            typeof creadoData?.id === 'number' ? creadoData.id : undefined;
+          if (!idCreado) {
+            const coincidente = turnosFrescos.find(
+              (t) =>
+                t.fecha === nuevoTurno.fecha &&
+                t.hora === nuevoTurno.hora &&
+                t.nombre.trim().toLowerCase() === nuevoTurno.nombre.trim().toLowerCase()
+            );
+            idCreado = coincidente?.id;
+          }
+          if (typeof idCreado === 'number') {
+            registrarRecordatorioNoPago(idCreado, momentoRegistroMs);
+          }
+        }
+
         setFechaTabla(fecha);
         setNombre('');
         setTelefono('');
@@ -1075,7 +1459,6 @@ function App() {
         setObservaciones('');
         setMensajeError(null);
         setMensajeExito('Turno agendado correctamente.');
-        obtenerTurnos();
         setDni('');
         setTieneObraSocial(false);
         setObraSocial('');
@@ -1083,7 +1466,9 @@ function App() {
         setNroAfiliado('');
       } else {
         const errData = await response.json().catch(() => null);
-        setMensajeError(errData?.detail || 'No se pudo agendar el turno.');
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo agendar el turno.')
+        );
       }
     } catch (error) {
       console.error('Error al guardar el turno: ', error);
@@ -1096,13 +1481,15 @@ function App() {
     setFiltroMedioPago('TODOS');
     setFiltroEstado('TODOS');
     setFiltroAviso('TODOS');
+    setFiltroRecepcionista('TODOS');
   };
 
   const hayFiltrosActivos =
     profesionalTabla !== 'TODOS' ||
     filtroMedioPago !== 'TODOS' ||
     filtroEstado !== 'TODOS' ||
-    filtroAviso !== 'TODOS';
+    filtroAviso !== 'TODOS' ||
+    (esAdmin && filtroRecepcionista !== 'TODOS');
 
   const construirFilasFranja = (
     slots: readonly string[],
@@ -1197,6 +1584,92 @@ function App() {
   const claseMensajeError = `mensaje-error ${mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
     }`;
 
+  // Pantalla de Login / Registro si no hay sesión iniciada
+  if (!sesion) {
+    return (
+      <div className="app-container">
+        <section className="seccion-profesionales">
+          <div className="seccion-turnos-header">
+            <h2>
+              {modoAuth === 'login'
+                ? 'Iniciar sesión en la agenda'
+                : 'Registrar cuenta de recepcionista'}
+            </h2>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="formulario">
+            {modoAuth === 'register' && (
+              <div className="campo">
+                <label htmlFor="authNombre">Nombre y apellido</label>
+                <input
+                  id="authNombre"
+                  type="text"
+                  placeholder="Ej: Lucía Fernández"
+                  value={authNombre}
+                  onChange={(e) => setAuthNombre(e.target.value)}
+                  required
+                />
+              </div>
+            )}
+
+            <div className="campo">
+              <label htmlFor="authEmail">Correo electrónico</label>
+              <input
+                id="authEmail"
+                type="email"
+                placeholder="recepcion@clinica.com"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="campo">
+              <label htmlFor="authPassword">Contraseña</label>
+              <input
+                id="authPassword"
+                type="password"
+                placeholder="Ingresá tu contraseña"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                required
+              />
+            </div>
+
+            {authError && (
+              <div className="mensaje-error" role="alert">
+                {authError}
+              </div>
+            )}
+
+            <button type="submit" className="btn_reservar" disabled={cargandoAuth}>
+              {cargandoAuth
+                ? 'Procesando...'
+                : modoAuth === 'login'
+                  ? 'Ingresar'
+                  : 'Registrarse'}
+            </button>
+          </form>
+
+          <div className="prof-acciones-form">
+            <button
+              type="button"
+              className="btn-sm btn-secundario"
+              onClick={() => {
+                setAuthError(null);
+                setModoAuth(modoAuth === 'login' ? 'register' : 'login');
+              }}
+            >
+              {modoAuth === 'login'
+                ? '¿Sos recepcionista nueva? Registrate acá'
+                : '¿Ya tenés cuenta? Iniciá sesión'}
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   const renderTablaFranja = (
     titulo: string,
     subtitulo: string,
@@ -1218,6 +1691,7 @@ function App() {
               <th>Asunto</th>
               <th>Aviso</th>
               <th>Pago</th>
+              {esAdmin && <th>Anotado por</th>}
               <th>Acciones</th>
             </tr>
           </thead>
@@ -1257,6 +1731,9 @@ function App() {
                           : `No pagó · ${turno.estado}`}
                       </span>
                     </td>
+                    {esAdmin && (
+                      <td>{turno.creado_por_nombre || 'Sin registro'}</td>
+                    )}
                     <td className="celda-acciones">
                       <button
                         type="button"
@@ -1285,13 +1762,15 @@ function App() {
               }
 
               const { slot, ocupadoReal } = fila;
+              const colSpanOcupado = esAdmin ? 7 : 6;
+              const colSpanLibre = esAdmin ? 5 : 4;
 
               if (ocupadoReal) {
                 return (
                   <tr key={fila.key} className="fila-ocupada">
                     <td>{renderCeldaProfesionalSlot(slot)}</td>
                     <td className="celda-horario">{slot} hs</td>
-                    <td colSpan={5} className="celda-vacia-filtro">
+                    <td colSpan={colSpanOcupado} className="celda-vacia-filtro">
                       Ocupado (no coincide con los filtros activos)
                     </td>
                   </tr>
@@ -1302,7 +1781,7 @@ function App() {
                 <tr key={fila.key} className="fila-libre">
                   <td>{renderCeldaProfesionalSlot(slot)}</td>
                   <td className="celda-horario">{slot} hs</td>
-                  <td colSpan={4} className="celda-libre-texto">
+                  <td colSpan={colSpanLibre} className="celda-libre-texto">
                     <span className="badge badge-libre">Disponible</span>
                   </td>
                   <td className="celda-acciones">
@@ -1325,6 +1804,72 @@ function App() {
 
   return (
     <div className="app-container">
+      {/* CABECERA DE SESIÓN */}
+      <div className="barra-superior-prof">
+        <span>
+          Sesión activa: <strong>{sesion.nombre}</strong> ({sesion.rol})
+        </span>
+        <button
+          type="button"
+          className="btn-cancelar btn-sm"
+          onClick={cerrarSesion}
+        >
+          Cerrar sesión
+        </button>
+      </div>
+
+      {/* RECORDATORIO AUTOMÁTICO TRAS 2 HORAS SIN PAGO */}
+      {recordatoriosPendientes2Horas.length > 0 && (
+        <section className="recordatorio-whatsapp-banner" role="alert">
+          <div className="recordatorio-whatsapp-header">
+            <h3>
+              Recordatorio de WhatsApp ({recordatoriosPendientes2Horas.length})
+            </h3>
+            <span className="recordatorio-whatsapp-subtitulo">
+              Turnos registrados hace 2 horas o más en estado &ldquo;Falta pagar&rdquo;
+            </span>
+          </div>
+
+          <div className="recordatorio-whatsapp-lista">
+            {recordatoriosPendientes2Horas.map((turno) => (
+              <div key={turno.id} className="recordatorio-whatsapp-item">
+                <div className="recordatorio-whatsapp-info">
+                  <strong>{turno.nombre}</strong> · Tel: {turno.telefono || 'Sin teléfono'}
+                  <div>
+                    Turno: {formatearFecha(turno.fecha)} a las {turno.hora} hs ({turno.profesional}) ·{' '}
+                    {formatearMoneda(turno.valor)}
+                  </div>
+                </div>
+                <div className="recordatorio-whatsapp-acciones">
+                  <a
+                    href={construirUrlWhatsApp(turno.telefono, turno)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn_reservar btn-sm"
+                  >
+                    Enviar WhatsApp
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-editar btn-sm"
+                    onClick={() => marcarTurnoComoPagadoRapido(turno)}
+                  >
+                    Marcar Pago
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-cancelar btn-sm"
+                    onClick={() => descartarRecordatorioTurno(turno.id)}
+                  >
+                    Descartar
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* BARRA SUPERIOR COMPACTA PARA CARGAR UN NUEVO PROFESIONAL */}
       <div className="barra-superior-prof">
         <button
@@ -1962,6 +2507,24 @@ function App() {
           </select>
         </div>
 
+        {esAdmin && (
+          <div className="filtro-campo">
+            <label htmlFor="filtroRecepcionista">Anotado por</label>
+            <select
+              id="filtroRecepcionista"
+              value={filtroRecepcionista}
+              onChange={(e) => setFiltroRecepcionista(e.target.value)}
+            >
+              <option value="TODOS">Todos los usuarios</option>
+              {recepcionistasUnicas.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         {hayFiltrosActivos && (
           <div className="filtro-acciones">
             <button
@@ -2214,6 +2777,20 @@ function App() {
                 <strong>Aviso:</strong>
                 <span>{turnoViendoDetalle.aviso}</span>
               </div>
+              {esAdmin && (
+                <>
+                  <div className="detalle-turno-item">
+                    <strong>Anotado por:</strong>
+                    <span>{turnoViendoDetalle.creado_por_nombre || 'Sin registro'}</span>
+                  </div>
+                  {turnoViendoDetalle.editado_por_nombre && (
+                    <div className="detalle-turno-item">
+                      <strong>Última edición por:</strong>
+                      <span>{turnoViendoDetalle.editado_por_nombre}</span>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="detalle-turno-item detalle-turno-observaciones">
                 <strong>Observaciones:</strong>
                 <span>
