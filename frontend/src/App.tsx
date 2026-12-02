@@ -420,15 +420,12 @@ function App() {
     return buscarProfesionalRegistrado(profesionalTabla);
   }, [profesionales, profesionalTabla]);
 
-  const profesionalDisponibleEnRango = (
+  const profTieneFranjaEnRango = (
+    prof: Profesional,
     inicioMin: number,
     finMin: number
   ): boolean => {
-    if (profesionalTabla === 'TODOS') return false;
-    if (!profesionalFiltradoObj) return false;
-
-    const franjasDia =
-      profesionalFiltradoObj.disponibilidad_por_fecha?.[fechaTabla];
+    const franjasDia = prof.disponibilidad_por_fecha?.[fechaTabla];
     if (!franjasDia || franjasDia.length === 0) return false;
 
     return franjasDia.some((f) => {
@@ -438,30 +435,61 @@ function App() {
     });
   };
 
-  const renderCeldaProfesionalSlot = (slot: string) => {
-    if (profesionalTabla === 'TODOS') {
-      return <span className="celda-sin-asignar">(sin asignar)</span>;
+  const obtenerNombresDisponiblesEnRango = (
+    inicioMin: number,
+    finMin: number
+  ): string[] => {
+    if (profesionalTabla !== 'TODOS') {
+      if (
+        profesionalFiltradoObj &&
+        profTieneFranjaEnRango(profesionalFiltradoObj, inicioMin, finMin)
+      ) {
+        return [profesionalTabla];
+      }
+      return [];
     }
 
+    return profesionales
+      .filter((p) => profTieneFranjaEnRango(p, inicioMin, finMin))
+      .map((p) => p.nombre.trim())
+      .filter((n): n is string => Boolean(n));
+  };
+
+  const renderCeldaProfesionalSlot = (slot: string) => {
     const inicioMin = horaAMinutos(slot);
     const finMin = inicioMin + 30;
+    const disponibles = obtenerNombresDisponiblesEnRango(inicioMin, finMin);
 
-    if (profesionalDisponibleEnRango(inicioMin, finMin)) {
-      return <span className="prof-disponible-nombre">{profesionalTabla}</span>;
+    if (disponibles.length > 0) {
+      return (
+        <span className="prof-disponible-nombre">{disponibles.join(', ')}</span>
+      );
     }
 
     return <span className="celda-sin-asignar">(sin asignar)</span>;
   };
 
   const renderCeldaProfesionalTurno = (turno: Turno) => {
-    if (profesionalTabla === 'TODOS') {
-      return turno.profesional || '(sin asignar)';
-    }
-
     const inicioMin = horaAMinutos(turno.hora);
     const finMin = inicioMin + (turno.duracion_minutos || 30);
 
-    if (profesionalDisponibleEnRango(inicioMin, finMin)) {
+    if (profesionalTabla === 'TODOS') {
+      if (turno.profesional?.trim()) {
+        return (
+          <span className="prof-disponible-nombre">{turno.profesional.trim()}</span>
+        );
+      }
+      const disponibles = obtenerNombresDisponiblesEnRango(inicioMin, finMin);
+      if (disponibles.length > 0) {
+        return (
+          <span className="prof-disponible-nombre">{disponibles.join(', ')}</span>
+        );
+      }
+      return <span className="celda-sin-asignar">(sin asignar)</span>;
+    }
+
+    const disponibles = obtenerNombresDisponiblesEnRango(inicioMin, finMin);
+    if (disponibles.length > 0) {
       return (
         <span className="prof-disponible-nombre">
           {turno.profesional || profesionalTabla}
