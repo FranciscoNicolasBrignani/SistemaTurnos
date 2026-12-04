@@ -43,6 +43,7 @@ const DURACIONES_OPCIONES = [
   { minutos: 15, etiqueta: '15 minutos' },
   { minutos: 20, etiqueta: '20 minutos' },
   { minutos: 30, etiqueta: '30 minutos' },
+  { minutos: 45, etiqueta: '45 minutos' },
   { minutos: 60, etiqueta: '1 hora' },
   { minutos: 90, etiqueta: '1 hora y media' },
   { minutos: 75, etiqueta: '1 hora y cuarto' },
