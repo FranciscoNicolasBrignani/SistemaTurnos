@@ -5,15 +5,36 @@ import os
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+load_dotenv(Path(__file__).resolve().parent / ".env")
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:
+    psycopg = None
+    dict_row = None
+
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 DB_PATH = os.environ.get("AGENDA_DB_PATH", "agenda.db")
 SECRET_KEY = os.environ.get("AGENDA_SECRET_KEY", "cambia-esta-clave-secreta-en-produccion")
 TOKEN_TTL_HOURS = 24 * 7
+
+USE_POSTGRES = bool(DATABASE_URL)
+
+if USE_POSTGRES and psycopg is None:
+    raise RuntimeError(
+        "DATABASE_URL está configurada pero falta instalar 'psycopg[binary]'. "
+        "Agregá 'psycopg[binary]' a requirements.txt e instalalo."
+    )
 
 MEDIOS_PAGO_VALIDOS = {"Efectivo", "Debito", "Transferencia", "QR", "Tarjeta", "Fava"}
 ESTADOS_VALIDOS = {
@@ -44,11 +65,89 @@ AVISOS_VALIDOS = {
 ROLES_VALIDOS = {"admin", "recepcion"}
 
 
-def get_conn() -> sqlite3.Connection:
+def _normalizar_pg_url(url: str) -> str:
+    parsed = urlparse(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    if "sslmode" not in query:
+        query["sslmode"] = "require"
+    return urlunparse(parsed._replace(query=urlencode(query)))
+
+
+def _adaptar_sql(sql: str) -> str:
+    if not USE_POSTGRES:
+        return sql
+    return sql.replace("?", "%s")
+
+
+class DbCursorAdapter:
+    def __init__(self, cursor: Any, is_pg: bool, lastrowid: Optional[int] = None):
+        self._cursor = cursor
+        self._is_pg = is_pg
+        self.lastrowid = lastrowid
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    def fetchone(self) -> Optional[Dict[str, Any]]:
+        row = self._cursor.fetchone()
+        if row is None:
+            return None
+        return dict(row)
+
+    def fetchall(self) -> List[Dict[str, Any]]:
+        rows = self._cursor.fetchall()
+        return [dict(r) for r in rows]
+
+
+class DbConnectionAdapter:
+    def __init__(self, conn: Any, is_pg: bool):
+        self._conn = conn
+        self._is_pg = is_pg
+
+    def __enter__(self) -> "DbConnectionAdapter":
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        try:
+            if exc_type is not None:
+                self._conn.rollback()
+            else:
+                self._conn.commit()
+        finally:
+            self._conn.close()
+
+    def execute(self, sql: str, params: tuple = ()) -> DbCursorAdapter:
+        adapted = _adaptar_sql(sql)
+        stripped = adapted.strip().upper()
+        last_id: Optional[int] = None
+
+        if self._is_pg and stripped.startswith("INSERT") and "RETURNING" not in stripped:
+            adapted_ret = f"{adapted.rstrip().rstrip(';')} RETURNING id;"
+            cur = self._conn.execute(adapted_ret, params)
+            created = cur.fetchone()
+            if created and "id" in created:
+                last_id = int(created["id"])
+            return DbCursorAdapter(cur, self._is_pg, lastrowid=last_id)
+
+        cur = self._conn.execute(adapted, params)
+        if not self._is_pg:
+            last_id = cur.lastrowid
+        return DbCursorAdapter(cur, self._is_pg, lastrowid=last_id)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+
+def get_conn() -> DbConnectionAdapter:
+    if USE_POSTGRES:
+        conn = psycopg.connect(_normalizar_pg_url(DATABASE_URL), row_factory=dict_row)
+        return DbConnectionAdapter(conn, is_pg=True)
+
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+    return DbConnectionAdapter(conn, is_pg=False)
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> str:
@@ -92,11 +191,12 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
 
 
 def init_db() -> None:
+    id_col = "BIGSERIAL PRIMARY KEY" if USE_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
     with get_conn() as conn:
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS usuarios (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 nombre TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
@@ -106,21 +206,21 @@ def init_db() -> None:
             """
         )
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS profesionales (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 nombre TEXT NOT NULL,
                 especialidad TEXT NOT NULL DEFAULT '',
                 telefono TEXT NOT NULL DEFAULT '',
-                disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{}',
+                disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{{}}',
                 dias_trabajo TEXT NOT NULL DEFAULT '[]'
             );
             """
         )
         conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS turnos (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_col},
                 nombre TEXT NOT NULL,
                 telefono TEXT NOT NULL,
                 fecha TEXT NOT NULL,
@@ -146,17 +246,19 @@ def init_db() -> None:
             );
             """
         )
-        cols = {row["name"] for row in conn.execute("PRAGMA table_info(turnos);").fetchall()}
-        if "creado_por_id" not in cols:
-            conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;")
-        if "creado_por_nombre" not in cols:
-            conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_nombre TEXT;")
-        if "creado_en" not in cols:
-            conn.execute(
-                "ALTER TABLE turnos ADD COLUMN creado_en TEXT NOT NULL DEFAULT '';"
-            )
-        if "editado_por_nombre" not in cols:
-            conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
+
+        if not USE_POSTGRES:
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(turnos);").fetchall()}
+            if "creado_por_id" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;")
+            if "creado_por_nombre" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_nombre TEXT;")
+            if "creado_en" not in cols:
+                conn.execute(
+                    "ALTER TABLE turnos ADD COLUMN creado_en TEXT NOT NULL DEFAULT '';"
+                )
+            if "editado_por_nombre" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
 
         admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
@@ -177,6 +279,32 @@ def init_db() -> None:
         conn.commit()
 
 
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket) -> None:
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: Dict[str, Any]) -> None:
+        payload = json.dumps(message)
+        desconectados: List[WebSocket] = []
+        for ws in list(self.active_connections):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                desconectados.append(ws)
+        for ws in desconectados:
+            self.disconnect(ws)
+
+
+ws_manager = ConnectionManager()
+
 app = FastAPI(title="Agenda Clínica API")
 
 app.add_middleware(
@@ -191,6 +319,18 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket) -> None:
+    await ws_manager.connect(websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        ws_manager.disconnect(websocket)
+    except Exception:
+        ws_manager.disconnect(websocket)
 
 
 # --- Modelos Pydantic ---
@@ -273,7 +413,7 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dic
     return dict(user)
 
 
-def row_to_profesional(row: sqlite3.Row) -> Dict[str, Any]:
+def row_to_profesional(row: Dict[str, Any]) -> Dict[str, Any]:
     try:
         disp = json.loads(row["disponibilidad_por_fecha"] or "{}")
     except Exception:
@@ -292,7 +432,7 @@ def row_to_profesional(row: sqlite3.Row) -> Dict[str, Any]:
     }
 
 
-def row_to_turno(row: sqlite3.Row, es_admin: bool) -> Dict[str, Any]:
+def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
     item: Dict[str, Any] = {
         "id": row["id"],
         "nombre": row["nombre"],
@@ -410,7 +550,7 @@ def listar_profesionales(_: Dict[str, Any] = Depends(get_current_user)) -> List[
 
 
 @app.post("/profesionales", status_code=status.HTTP_201_CREATED)
-def crear_profesional(
+async def crear_profesional(
     payload: ProfesionalIn, _: Dict[str, Any] = Depends(get_current_user)
 ) -> Dict[str, Any]:
     nombre_limpio = payload.nombre.strip()
@@ -434,11 +574,12 @@ def crear_profesional(
         row = conn.execute(
             "SELECT * FROM profesionales WHERE id = ?;", (cur.lastrowid,)
         ).fetchone()
+    await ws_manager.broadcast({"evento": "profesionales_actualizados"})
     return row_to_profesional(row)
 
 
 @app.put("/profesionales/{prof_id}")
-def actualizar_profesional(
+async def actualizar_profesional(
     prof_id: int,
     payload: ProfesionalIn,
     _: Dict[str, Any] = Depends(get_current_user),
@@ -473,11 +614,12 @@ def actualizar_profesional(
         )
         conn.commit()
         row = conn.execute("SELECT * FROM profesionales WHERE id = ?;", (prof_id,)).fetchone()
+    await ws_manager.broadcast({"evento": "profesionales_actualizados"})
     return row_to_profesional(row)
 
 
 @app.delete("/profesionales/{prof_id}")
-def eliminar_profesional(
+async def eliminar_profesional(
     prof_id: int, _: Dict[str, Any] = Depends(get_current_user)
 ) -> Dict[str, str]:
     with get_conn() as conn:
@@ -485,6 +627,7 @@ def eliminar_profesional(
         conn.commit()
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Profesional no encontrado.")
+    await ws_manager.broadcast({"evento": "profesionales_actualizados"})
     return {"status": "ok"}
 
 
@@ -498,7 +641,7 @@ def listar_turnos(current_user: Dict[str, Any] = Depends(get_current_user)) -> L
 
 
 @app.post("/turnos", status_code=status.HTTP_201_CREATED)
-def crear_turno(
+async def crear_turno(
     payload: TurnoIn, current_user: Dict[str, Any] = Depends(get_current_user)
 ) -> Dict[str, Any]:
     if payload.medio_pago not in MEDIOS_PAGO_VALIDOS:
@@ -550,12 +693,13 @@ def crear_turno(
         conn.commit()
         row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (cur.lastrowid,)).fetchone()
 
+    await ws_manager.broadcast({"evento": "turnos_actualizados"})
     es_admin = current_user.get("rol") == "admin"
     return row_to_turno(row, es_admin=es_admin)
 
 
 @app.put("/turnos/{turno_id}")
-def actualizar_turno(
+async def actualizar_turno(
     turno_id: int,
     payload: TurnoUpdate,
     current_user: Dict[str, Any] = Depends(get_current_user),
@@ -606,12 +750,13 @@ def actualizar_turno(
         conn.commit()
         row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
 
+    await ws_manager.broadcast({"evento": "turnos_actualizados"})
     es_admin = current_user.get("rol") == "admin"
     return row_to_turno(row, es_admin=es_admin)
 
 
 @app.delete("/turnos/{turno_id}")
-def eliminar_turno(
+async def eliminar_turno(
     turno_id: int, _: Dict[str, Any] = Depends(get_current_user)
 ) -> Dict[str, str]:
     with get_conn() as conn:
@@ -619,4 +764,5 @@ def eliminar_turno(
         conn.commit()
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Turno no encontrado.")
+    await ws_manager.broadcast({"evento": "turnos_actualizados"})
     return {"status": "ok"}
