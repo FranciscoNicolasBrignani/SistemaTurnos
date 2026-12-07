@@ -269,17 +269,17 @@ def init_db() -> None:
             admin_password = os.getenv("ADMIN_PASSWORD")
             if admin_password:
                 conn.execute(
-                """
-                INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
-                VALUES (?, ?, ?, 'admin', ?);
-                """,
-                (
-                    "Administrador General",
-                    "admin@clinica.com",
-                    hash_password(admin_password),
-                    datetime.now(timezone.utc).isoformat(),
-                ),
-            )
+                    """
+                    INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
+                    VALUES (?, ?, ?, 'admin', ?);
+                    """,
+                    (
+                        "Administrador General",
+                        "admin@clinica.com",
+                        hash_password(admin_password),
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
         conn.commit()
 
 
