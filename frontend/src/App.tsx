@@ -95,6 +95,7 @@ const SLOTS_TARDE = [
 
 const API_BASE = 'https://agenda-consultorio-api-9hcl.onrender.com';
 const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
+const INTERVALO_SYNC_HTTP_MS = 10000;
 const STORAGE_RECORDATORIOS_KEY = 'recordatorios_falta_pago_v1';
 const STORAGE_SESION_KEY = 'agenda_sesion_usuario_v1';
 
@@ -453,7 +454,7 @@ function App() {
 
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [profesionales, setProfesionales] = useState<Profesional[]>([]);
-  const [wsConectado, setWsConectado] = useState(false);
+  const [syncActiva, setSyncActiva] = useState(false);
 
   // Mensaje de acción en curso y bloqueo anti-doble-clic por operación
   const [mensajeAccion, setMensajeAccion] = useState<string>('');
@@ -610,81 +611,22 @@ function App() {
     obtenerProfesionales(sesion.token);
   }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
 
-  // WebSocket para sincronización en tiempo real entre PCs (con límite de reintentos)
+  // Refresco periódico por HTTP sin disparar errores de WebSocket en consola
   useEffect(() => {
-    if (!sesion?.token) return;
+    if (!sesion?.token) {
+      setSyncActiva(false);
+      return;
+    }
 
-    let cerradoIntencionalmente = false;
-    let reconexionTimer: number | undefined;
-    let socket: WebSocket | null = null;
-    let intentosFallidos = 0;
-    const MAX_REINTENTOS = 3;
-    const INTERVALO_REINTENTO_MS = 5000;
-
-    const baseLimpia = API_BASE.replace(/\/+$/, '');
-    const wsUrl = `${baseLimpia.replace(/^http/i, 'ws')}/ws`;
-
-    const conectar = () => {
-      if (cerradoIntencionalmente || intentosFallidos >= MAX_REINTENTOS) return;
-
-      try {
-        socket = new WebSocket(wsUrl);
-      } catch {
-        intentosFallidos += 1;
-        if (intentosFallidos < MAX_REINTENTOS && !cerradoIntencionalmente) {
-          reconexionTimer = window.setTimeout(conectar, INTERVALO_REINTENTO_MS);
-        }
-        return;
-      }
-
-      socket.onopen = () => {
-        intentosFallidos = 0;
-        setWsConectado(true);
-      };
-
-      socket.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data?.evento === 'profesionales_actualizados') {
-            obtenerProfesionales(sesion.token);
-            obtenerTurnos(sesion.token);
-          } else {
-            obtenerTurnos(sesion.token);
-          }
-        } catch {
-          obtenerTurnos(sesion.token);
-        }
-      };
-
-      socket.onclose = () => {
-        setWsConectado(false);
-        if (cerradoIntencionalmente) return;
-
-        intentosFallidos += 1;
-        if (intentosFallidos < MAX_REINTENTOS) {
-          reconexionTimer = window.setTimeout(conectar, INTERVALO_REINTENTO_MS);
-        }
-      };
-
-      socket.onerror = () => {
-        // Evita duplicar conteo si onclose también se dispara
-        socket?.close();
-      };
-    };
-
-    conectar();
+    setSyncActiva(true);
+    const intervaloSync = window.setInterval(() => {
+      obtenerTurnos(sesion.token);
+      obtenerProfesionales(sesion.token);
+    }, INTERVALO_SYNC_HTTP_MS);
 
     return () => {
-      cerradoIntencionalmente = true;
-      setWsConectado(false);
-      if (reconexionTimer) window.clearTimeout(reconexionTimer);
-      if (socket) {
-        socket.onopen = null;
-        socket.onmessage = null;
-        socket.onclose = null;
-        socket.onerror = null;
-        socket.close();
-      }
+      window.clearInterval(intervaloSync);
+      setSyncActiva(false);
     };
   }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
 
@@ -2000,7 +1942,7 @@ function App() {
       <div className="barra-superior-prof">
         <span>
           Sesión activa: <strong>{sesion.nombre}</strong> ({sesion.rol}) ·{' '}
-          <small>{wsConectado ? 'Sincronizado en tiempo real' : 'Reconectando...'}</small>
+          <small>{syncActiva ? 'Sincronización activa' : 'Sin sesión'}</small>
         </span>
         <button
           type="button"
