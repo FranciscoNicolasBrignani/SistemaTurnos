@@ -610,31 +610,42 @@ function App() {
     obtenerProfesionales(sesion.token);
   }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
 
-  // WebSocket para sincronización en tiempo real entre PCs
+  // WebSocket para sincronización en tiempo real entre PCs (con límite de reintentos)
   useEffect(() => {
     if (!sesion?.token) return;
 
     let cerradoIntencionalmente = false;
     let reconexionTimer: number | undefined;
     let socket: WebSocket | null = null;
+    let intentosFallidos = 0;
+    const MAX_REINTENTOS = 3;
+    const INTERVALO_REINTENTO_MS = 5000;
 
     const baseLimpia = API_BASE.replace(/\/+$/, '');
     const wsUrl = `${baseLimpia.replace(/^http/i, 'ws')}/ws`;
 
     const conectar = () => {
-      if (cerradoIntencionalmente) return;
-      socket = new WebSocket(wsUrl);
+      if (cerradoIntencionalmente || intentosFallidos >= MAX_REINTENTOS) return;
+
+      try {
+        socket = new WebSocket(wsUrl);
+      } catch {
+        intentosFallidos += 1;
+        if (intentosFallidos < MAX_REINTENTOS && !cerradoIntencionalmente) {
+          reconexionTimer = window.setTimeout(conectar, INTERVALO_REINTENTO_MS);
+        }
+        return;
+      }
 
       socket.onopen = () => {
+        intentosFallidos = 0;
         setWsConectado(true);
       };
 
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data?.evento === 'turnos_actualizados') {
-            obtenerTurnos(sesion.token);
-          } else if (data?.evento === 'profesionales_actualizados') {
+          if (data?.evento === 'profesionales_actualizados') {
             obtenerProfesionales(sesion.token);
             obtenerTurnos(sesion.token);
           } else {
@@ -647,12 +658,16 @@ function App() {
 
       socket.onclose = () => {
         setWsConectado(false);
-        if (!cerradoIntencionalmente) {
-          reconexionTimer = window.setTimeout(conectar, 800);
+        if (cerradoIntencionalmente) return;
+
+        intentosFallidos += 1;
+        if (intentosFallidos < MAX_REINTENTOS) {
+          reconexionTimer = window.setTimeout(conectar, INTERVALO_REINTENTO_MS);
         }
       };
 
       socket.onerror = () => {
+        // Evita duplicar conteo si onclose también se dispara
         socket?.close();
       };
     };
@@ -663,7 +678,13 @@ function App() {
       cerradoIntencionalmente = true;
       setWsConectado(false);
       if (reconexionTimer) window.clearTimeout(reconexionTimer);
-      socket?.close();
+      if (socket) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onclose = null;
+        socket.onerror = null;
+        socket.close();
+      }
     };
   }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
 
