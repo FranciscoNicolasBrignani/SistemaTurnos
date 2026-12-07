@@ -1,82 +1,89 @@
+import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from typing import Any, List, Optional, Set
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+USE_POSTGRES = DATABASE_URL.lower().startswith(("postgres://", "postgresql://"))
+DB_PATH = BASE_DIR / "agenda.db"
+SECRET_KEY = os.getenv("AGENDA_SECRET_KEY", "cambia-esta-clave-secreta-en-produccion").encode("utf-8")
+TOKEN_TTL_SECONDS = 60 * 60 * 12  # 12 horas
 
 try:
     import psycopg
     from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
 except ImportError:
     psycopg = None
     dict_row = None
+    ConnectionPool = None
 
-DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
-DB_PATH = os.environ.get("AGENDA_DB_PATH", "agenda.db")
-SECRET_KEY = os.environ.get("AGENDA_SECRET_KEY", "cambia-esta-clave-secreta-en-produccion")
-TOKEN_TTL_HOURS = 24 * 7
-
-USE_POSTGRES = bool(DATABASE_URL)
-
-if USE_POSTGRES and psycopg is None:
+if USE_POSTGRES and (psycopg is None or ConnectionPool is None):
     raise RuntimeError(
-        "DATABASE_URL está configurada pero falta instalar 'psycopg[binary]'. "
-        "Agregá 'psycopg[binary]' a requirements.txt e instalalo."
+        "DATABASE_URL está configurada pero faltan 'psycopg[binary]' o 'psycopg-pool'. "
+        "Agregalos a requirements.txt e instalalos."
     )
-
-MEDIOS_PAGO_VALIDOS = {"Efectivo", "Debito", "Transferencia", "QR", "Tarjeta", "Fava"}
-ESTADOS_VALIDOS = {
-    "Pago",
-    "Falta pagar",
-    "Completar pago",
-    "Reprogramar",
-    "Turno libre",
-    "Prevencion",
-}
-AVISOS_VALIDOS = {
-    "Confirmado",
-    "Por confirmar",
-    "No responde",
-    "Presupuesto",
-    "Mandar seguimiento",
-    "Seguimiento enviado",
-    "Fava",
-    "Consulta",
-    "Mandar recordatorio",
-    "Prox turno",
-    "Recordatorio enviado",
-    "Reagendado",
-    "Confirmo",
-    "Falto",
-    "Reagendar",
-}
-ROLES_VALIDOS = {"admin", "recepcion"}
 
 
 def _normalizar_pg_url(url: str) -> str:
-    parsed = urlparse(url)
-    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    if "sslmode" not in query:
-        query["sslmode"] = "require"
-    return urlunparse(parsed._replace(query=urlencode(query)))
+    limpia = url.strip().strip('"').strip("'")
+    if limpia.startswith("postgres://"):
+        limpia = "postgresql://" + limpia[len("postgres://") :]
+    partes = urlsplit(limpia)
+    query = dict(parse_qsl(partes.query, keep_blank_values=True))
+    query.setdefault("sslmode", "require")
+    return urlunsplit((partes.scheme, partes.netloc, partes.path, urlencode(query), partes.fragment))
+
+
+pg_pool: Optional[Any] = None
+
+
+def init_pg_pool() -> None:
+    global pg_pool
+    if USE_POSTGRES and pg_pool is None:
+        pg_pool = ConnectionPool(
+            conninfo=_normalizar_pg_url(DATABASE_URL),
+            min_size=1,
+            max_size=10,
+            open=True,
+            kwargs={"row_factory": dict_row},
+        )
+
+
+def close_pg_pool() -> None:
+    global pg_pool
+    if pg_pool is not None:
+        pg_pool.close()
+        pg_pool = None
 
 
 def _adaptar_sql(sql: str) -> str:
     if not USE_POSTGRES:
         return sql
-    return sql.replace("?", "%s")
+    adaptada = sql.replace("?", "%s")
+    adaptada = re.sub(
+        r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT",
+        "SERIAL PRIMARY KEY",
+        adaptada,
+        flags=re.IGNORECASE,
+    )
+    return adaptada
 
 
 class DbCursorAdapter:
@@ -85,25 +92,22 @@ class DbCursorAdapter:
         self._is_pg = is_pg
         self.lastrowid = lastrowid
 
-    @property
-    def rowcount(self) -> int:
-        return self._cursor.rowcount
-
-    def fetchone(self) -> Optional[Dict[str, Any]]:
+    def fetchone(self) -> Optional[dict]:
         row = self._cursor.fetchone()
         if row is None:
             return None
         return dict(row)
 
-    def fetchall(self) -> List[Dict[str, Any]]:
+    def fetchall(self) -> List[dict]:
         rows = self._cursor.fetchall()
         return [dict(r) for r in rows]
 
 
 class DbConnectionAdapter:
-    def __init__(self, conn: Any, is_pg: bool):
+    def __init__(self, conn: Any, is_pg: bool, from_pool: bool = False):
         self._conn = conn
         self._is_pg = is_pg
+        self._from_pool = from_pool
 
     def __enter__(self) -> "DbConnectionAdapter":
         return self
@@ -115,7 +119,10 @@ class DbConnectionAdapter:
             else:
                 self._conn.commit()
         finally:
-            self._conn.close()
+            if self._is_pg and self._from_pool and pg_pool is not None:
+                pg_pool.putconn(self._conn)
+            else:
+                self._conn.close()
 
     def execute(self, sql: str, params: tuple = ()) -> DbCursorAdapter:
         adapted = _adaptar_sql(sql)
@@ -141,171 +148,158 @@ class DbConnectionAdapter:
 
 def get_conn() -> DbConnectionAdapter:
     if USE_POSTGRES:
-        conn = psycopg.connect(_normalizar_pg_url(DATABASE_URL), row_factory=dict_row)
-        return DbConnectionAdapter(conn, is_pg=True)
+        if pg_pool is None:
+            init_pg_pool()
+        conn = pg_pool.getconn()
+        return DbConnectionAdapter(conn, is_pg=True, from_pool=True)
 
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    return DbConnectionAdapter(conn, is_pg=False)
+    return DbConnectionAdapter(conn, is_pg=False, from_pool=False)
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> str:
-    if salt is None:
-        salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
-    return f"{salt}${dk.hex()}"
+    salt_val = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt_val.encode("utf-8"),
+        120_000,
+    ).hex()
+    return f"{salt_val}${digest}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
-        salt, expected_hex = stored_hash.split("$", 1)
+        salt_val, _ = stored_hash.split("$", 1)
     except ValueError:
         return False
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 100_000)
-    return hmac.compare_digest(dk.hex(), expected_hex)
+    return hmac.compare_digest(hash_password(password, salt_val), stored_hash)
 
 
-def create_token(user_id: int, rol: str) -> str:
-    exp = int((datetime.now(timezone.utc) + timedelta(hours=TOKEN_TTL_HOURS)).timestamp())
-    payload = f"{user_id}:{rol}:{exp}"
-    sig = hmac.new(SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{payload}.{sig}"
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def decode_token(token: str) -> Optional[Dict[str, Any]]:
+def _b64url_decode(data: str) -> bytes:
+    padding = "=" * (-len(data) % 4)
+    return base64.urlsafe_b64decode(data + padding)
+
+
+def create_token(user_id: int, username: str, role: str) -> str:
+    payload = {
+        "sub": user_id,
+        "username": username,
+        "role": role,
+        "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+    }
+    payload_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    payload_b64 = _b64url_encode(payload_bytes)
+    sig = hmac.new(SECRET_KEY, payload_b64.encode("ascii"), hashlib.sha256).digest()
+    return f"{payload_b64}.{_b64url_encode(sig)}"
+
+
+def decode_token(token: str) -> dict:
     try:
-        payload, sig = token.rsplit(".", 1)
-        expected_sig = hmac.new(
-            SECRET_KEY.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
-        ).hexdigest()
-        if not hmac.compare_digest(sig, expected_sig):
-            return None
-        user_id_str, rol, exp_str = payload.split(":")
-        exp = int(exp_str)
-        if exp < int(datetime.now(timezone.utc).timestamp()):
-            return None
-        return {"user_id": int(user_id_str), "rol": rol}
-    except Exception:
-        return None
+        payload_b64, sig_b64 = token.split(".", 1)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token inválido") from exc
+
+    expected_sig = hmac.new(SECRET_KEY, payload_b64.encode("ascii"), hashlib.sha256).digest()
+    if not hmac.compare_digest(_b64url_encode(expected_sig), sig_b64):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Firma de token inválida")
+
+    try:
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token corrupto") from exc
+
+    if int(payload.get("exp", 0)) < int(time.time()):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesión expirada")
+
+    return payload
 
 
 def init_db() -> None:
-    id_col = "BIGSERIAL PRIMARY KEY" if USE_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
     with get_conn() as conn:
         conn.execute(
-            f"""
+            """
             CREATE TABLE IF NOT EXISTS usuarios (
-                id {id_col},
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nombre TEXT NOT NULL,
-                email TEXT NOT NULL UNIQUE,
+                username TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
-                rol TEXT NOT NULL DEFAULT 'recepcion',
-                creado_en TEXT NOT NULL
+                role TEXT NOT NULL DEFAULT 'recepcion',
+                activo INTEGER NOT NULL DEFAULT 1
             );
             """
         )
         conn.execute(
-            f"""
+            """
             CREATE TABLE IF NOT EXISTS profesionales (
-                id {id_col},
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 nombre TEXT NOT NULL,
                 especialidad TEXT NOT NULL DEFAULT '',
-                telefono TEXT NOT NULL DEFAULT '',
-                disponibilidad_por_fecha TEXT NOT NULL DEFAULT '{{}}',
-                dias_trabajo TEXT NOT NULL DEFAULT '[]'
+                activo INTEGER NOT NULL DEFAULT 1
             );
             """
         )
         conn.execute(
-            f"""
+            """
             CREATE TABLE IF NOT EXISTS turnos (
-                id {id_col},
-                nombre TEXT NOT NULL,
-                telefono TEXT NOT NULL,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 fecha TEXT NOT NULL,
                 hora TEXT NOT NULL,
-                duracion_minutos INTEGER NOT NULL DEFAULT 30,
-                profesional TEXT NOT NULL,
-                prestacion TEXT NOT NULL,
-                valor REAL NOT NULL DEFAULT 0,
-                pago_profesional REAL NOT NULL DEFAULT 0,
-                medio_pago TEXT NOT NULL DEFAULT 'Efectivo',
-                estado TEXT NOT NULL DEFAULT 'Falta pagar',
-                aviso TEXT NOT NULL DEFAULT 'Por confirmar',
-                observaciones TEXT NOT NULL DEFAULT '',
-                dni TEXT NOT NULL DEFAULT '',
-                tiene_obra_social INTEGER NOT NULL DEFAULT 0,
-                obra_social TEXT,
-                plan TEXT,
-                nro_afiliado TEXT,
-                creado_por_id INTEGER,
-                creado_por_nombre TEXT,
-                creado_en TEXT NOT NULL,
-                editado_por_nombre TEXT
+                paciente TEXT NOT NULL,
+                telefono TEXT NOT NULL DEFAULT '',
+                obra_social TEXT NOT NULL DEFAULT '',
+                motivo TEXT NOT NULL DEFAULT '',
+                estado TEXT NOT NULL DEFAULT 'pendiente',
+                profesional_id INTEGER,
+                creado_por TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (profesional_id) REFERENCES profesionales(id) ON DELETE SET NULL
             );
             """
         )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_turnos_fecha ON turnos(fecha);")
 
-        if not USE_POSTGRES:
-            cols = {row["name"] for row in conn.execute("PRAGMA table_info(turnos);").fetchall()}
-            if "creado_por_id" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;")
-            if "creado_por_nombre" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_nombre TEXT;")
-            if "creado_en" not in cols:
-                conn.execute(
-                    "ALTER TABLE turnos ADD COLUMN creado_en TEXT NOT NULL DEFAULT '';"
-                )
-            if "editado_por_nombre" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
-
-        admin_existe = conn.execute(
-            "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
-        ).fetchone()
-        if not admin_existe:
+        existe_admin = conn.execute("SELECT id FROM usuarios LIMIT 1;").fetchone()
+        if not existe_admin:
             conn.execute(
                 """
-                INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
-                VALUES (?, ?, ?, 'admin', ?);
+                INSERT INTO usuarios (nombre, username, password_hash, role, activo)
+                VALUES (?, ?, ?, ?, 1);
                 """,
-                (
-                    "Administrador General",
-                    "admin@clinica.com",
-                    hash_password("admin123"),
-                    datetime.now(timezone.utc).isoformat(),
-                ),
+                ("Administrador", "admin", hash_password("admin123"), "admin"),
             )
-        conn.commit()
 
 
 class ConnectionManager:
     def __init__(self) -> None:
-        self.active_connections: List[WebSocket] = []
+        self.active_connections: Set[WebSocket] = set()
 
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
-        self.active_connections.append(websocket)
+        self.active_connections.add(websocket)
 
     def disconnect(self, websocket: WebSocket) -> None:
-        if websocket in self.active_connections:
-            self.active_connections.remove(websocket)
+        self.active_connections.discard(websocket)
 
-    async def broadcast(self, message: Dict[str, Any]) -> None:
-        payload = json.dumps(message)
-        desconectados: List[WebSocket] = []
-        for ws in list(self.active_connections):
+    async def broadcast(self, message: dict) -> None:
+        dead: List[WebSocket] = []
+        for connection in list(self.active_connections):
             try:
-                await ws.send_text(payload)
+                await connection.send_json(message)
             except Exception:
-                desconectados.append(ws)
-        for ws in desconectados:
-            self.disconnect(ws)
+                dead.append(connection)
+        for conn in dead:
+            self.disconnect(conn)
 
 
 ws_manager = ConnectionManager()
 
-app = FastAPI(title="Agenda Clínica API")
+app = FastAPI(title="Sistema de Turnos Consultorio")
 
 app.add_middleware(
     CORSMiddleware,
@@ -318,7 +312,72 @@ app.add_middleware(
 
 @app.on_event("startup")
 def on_startup() -> None:
+    init_pg_pool()
     init_db()
+
+
+@app.on_event("shutdown")
+def on_shutdown() -> None:
+    close_pg_pool()
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+
+class RegisterRequest(BaseModel):
+    nombre: str = Field(..., min_length=1)
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=4)
+    role: str = Field(default="recepcion")
+
+
+class ProfesionalCreate(BaseModel):
+    nombre: str = Field(..., min_length=1)
+    especialidad: str = Field(default="")
+
+
+class TurnoCreate(BaseModel):
+    fecha: str = Field(..., min_length=8)
+    hora: str = Field(..., min_length=4)
+    paciente: str = Field(..., min_length=1)
+    telefono: str = Field(default="")
+    obra_social: str = Field(default="")
+    motivo: str = Field(default="")
+    estado: str = Field(default="pendiente")
+    profesional_id: Optional[int] = None
+
+
+class TurnoUpdate(BaseModel):
+    fecha: Optional[str] = None
+    hora: Optional[str] = None
+    paciente: Optional[str] = None
+    telefono: Optional[str] = None
+    obra_social: Optional[str] = None
+    motivo: Optional[str] = None
+    estado: Optional[str] = None
+    profesional_id: Optional[int] = None
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None)) -> dict:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Falta token de autorización")
+    token = authorization.split(" ", 1)[1].strip()
+    payload = decode_token(token)
+    with get_conn() as conn:
+        user = conn.execute(
+            "SELECT id, nombre, username, role, activo FROM usuarios WHERE id = ?;",
+            (payload["sub"],),
+        ).fetchone()
+    if not user or not user["activo"]:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario inactivo o inexistente")
+    return user
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"ok": True, "postgres": USE_POSTGRES}
 
 
 @app.websocket("/ws")
@@ -333,436 +392,206 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         ws_manager.disconnect(websocket)
 
 
-# --- Modelos Pydantic ---
-class RegisterRequest(BaseModel):
-    nombre: str = Field(..., min_length=1)
-    email: str = Field(..., min_length=3)
-    password: str = Field(..., min_length=1)
-    rol: Optional[str] = "recepcion"
-
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str
-
-
-class FranjaHoraria(BaseModel):
-    desde: str
-    hasta: str
-
-
-class ProfesionalIn(BaseModel):
-    nombre: str
-    especialidad: str = ""
-    telefono: str = ""
-    disponibilidad_por_fecha: Dict[str, List[FranjaHoraria]] = Field(default_factory=dict)
-    dias_trabajo: List[str] = Field(default_factory=list)
-
-
-class TurnoIn(BaseModel):
-    nombre: str
-    telefono: str
-    fecha: str
-    hora: str
-    duracion_minutos: int = 30
-    profesional: str
-    prestacion: str
-    valor: float = 0
-    pago_profesional: float = 0
-    medio_pago: str = "Efectivo"
-    estado: str = "Falta pagar"
-    aviso: str = "Por confirmar"
-    observaciones: str = ""
-    dni: str = ""
-    tiene_obra_social: bool = False
-    obra_social: Optional[str] = None
-    plan: Optional[str] = None
-    nro_afiliado: Optional[str] = None
-    creado_por_id: Optional[int] = None
-    creado_por_nombre: Optional[str] = None
-
-
-class TurnoUpdate(TurnoIn):
-    pass
-
-
-# --- Dependencia de autenticación ---
-def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Debés iniciar sesión para realizar esta acción.",
-        )
-    token = authorization.split(" ", 1)[1].strip()
-    decoded = decode_token(token)
-    if not decoded:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="La sesión expiró o el token no es válido.",
-        )
+@app.post("/auth/login")
+def login(data: LoginRequest) -> dict:
+    username_clean = data.username.strip().lower()
     with get_conn() as conn:
         user = conn.execute(
-            "SELECT id, nombre, email, rol, creado_en FROM usuarios WHERE id = ?;",
-            (decoded["user_id"],),
+            "SELECT id, nombre, username, password_hash, role, activo FROM usuarios WHERE LOWER(username) = ?;",
+            (username_clean,),
         ).fetchone()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="El usuario asociado a la sesión no existe.",
-        )
-    return dict(user)
+    if not user or not user["activo"] or not verify_password(data.password, user["password_hash"]):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario o contraseña incorrectos")
 
-
-def row_to_profesional(row: Dict[str, Any]) -> Dict[str, Any]:
-    try:
-        disp = json.loads(row["disponibilidad_por_fecha"] or "{}")
-    except Exception:
-        disp = {}
-    try:
-        dias = json.loads(row["dias_trabajo"] or "[]")
-    except Exception:
-        dias = []
+    token = create_token(user["id"], user["username"], user["role"])
     return {
-        "id": row["id"],
-        "nombre": row["nombre"],
-        "especialidad": row["especialidad"],
-        "telefono": row["telefono"],
-        "disponibilidad_por_fecha": disp,
-        "dias_trabajo": dias,
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "nombre": user["nombre"],
+            "username": user["username"],
+            "role": user["role"],
+        },
     }
 
 
-def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
-    item: Dict[str, Any] = {
-        "id": row["id"],
-        "nombre": row["nombre"],
-        "telefono": row["telefono"],
-        "fecha": row["fecha"],
-        "hora": row["hora"],
-        "duracion_minutos": row["duracion_minutos"],
-        "profesional": row["profesional"],
-        "prestacion": row["prestacion"],
-        "valor": row["valor"],
-        "pago_profesional": row["pago_profesional"],
-        "medio_pago": row["medio_pago"],
-        "estado": row["estado"],
-        "aviso": row["aviso"],
-        "observaciones": row["observaciones"] or "",
-        "dni": row["dni"] or "",
-        "tiene_obra_social": bool(row["tiene_obra_social"]),
-        "obra_social": row["obra_social"],
-        "plan": row["plan"],
-        "nro_afiliado": row["nro_afiliado"],
-        "creado_en": row["creado_en"],
-    }
-    if es_admin:
-        item["creado_por_id"] = row["creado_por_id"]
-        item["creado_por_nombre"] = row["creado_por_nombre"]
-        item["editado_por_nombre"] = row["editado_por_nombre"]
-    return item
+@app.post("/auth/register")
+def register(data: RegisterRequest, current_user: dict = Depends(get_current_user)) -> dict:
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Solo un administrador puede crear usuarios")
 
-
-# --- Rutas Auth ---
-@app.post("/auth/register", status_code=status.HTTP_201_CREATED)
-def register(data: RegisterRequest) -> Dict[str, Any]:
-    email_limpio = data.email.strip().lower()
-    nombre_limpio = data.nombre.strip()
-    if len(nombre_limpio) < 2:
-        raise HTTPException(status_code=400, detail="Ingresá un nombre de al menos 2 caracteres.")
-    if "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Ingresá un correo electrónico válido.")
-    if len(data.password) < 4:
-        raise HTTPException(
-            status_code=400, detail="La contraseña debe tener al menos 4 caracteres."
-        )
-
-    rol_solicitado = (data.rol or "recepcion").strip().lower()
-    if rol_solicitado not in ROLES_VALIDOS:
-        rol_solicitado = "recepcion"
-    rol_final = "recepcion" if rol_solicitado != "admin" else "recepcion"
+    username_clean = data.username.strip().lower()
+    role_clean = data.role.strip().lower() if data.role.strip().lower() in ("admin", "recepcion", "profesional") else "recepcion"
 
     with get_conn() as conn:
         existente = conn.execute(
-            "SELECT id FROM usuarios WHERE email = ?;", (email_limpio,)
+            "SELECT id FROM usuarios WHERE LOWER(username) = ?;",
+            (username_clean,),
         ).fetchone()
         if existente:
-            raise HTTPException(
-                status_code=409, detail="Ya existe una cuenta registrada con ese correo."
-            )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ese nombre de usuario ya existe")
 
-        ahora_iso = datetime.now(timezone.utc).isoformat()
         cur = conn.execute(
             """
-            INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
-            VALUES (?, ?, ?, ?, ?);
+            INSERT INTO usuarios (nombre, username, password_hash, role, activo)
+            VALUES (?, ?, ?, ?, 1);
             """,
-            (nombre_limpio, email_limpio, hash_password(data.password), rol_final, ahora_iso),
+            (data.nombre.strip(), username_clean, hash_password(data.password), role_clean),
         )
-        conn.commit()
-        user_id = cur.lastrowid
+        new_id = cur.lastrowid
 
-    usuario = {
-        "id": user_id,
-        "nombre": nombre_limpio,
-        "email": email_limpio,
-        "rol": rol_final,
+    return {
+        "id": new_id,
+        "nombre": data.nombre.strip(),
+        "username": username_clean,
+        "role": role_clean,
     }
-    token = create_token(user_id, rol_final)
-    return {"access_token": token, "token_type": "bearer", "usuario": usuario}
-
-
-@app.post("/auth/login")
-def login(data: LoginRequest) -> Dict[str, Any]:
-    email_limpio = data.email.strip().lower()
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT id, nombre, email, password_hash, rol FROM usuarios WHERE email = ?;",
-            (email_limpio,),
-        ).fetchone()
-
-    if not row or not verify_password(data.password, row["password_hash"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Correo o contraseña incorrectos.",
-        )
-
-    usuario = {
-        "id": row["id"],
-        "nombre": row["nombre"],
-        "email": row["email"],
-        "rol": row["rol"],
-    }
-    token = create_token(row["id"], row["rol"])
-    return {"access_token": token, "token_type": "bearer", "usuario": usuario}
 
 
 @app.get("/auth/me")
-def me(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    return {"usuario": current_user}
+def me(current_user: dict = Depends(get_current_user)) -> dict:
+    return {
+        "id": current_user["id"],
+        "nombre": current_user["nombre"],
+        "username": current_user["username"],
+        "role": current_user["role"],
+    }
 
 
-# --- Rutas Profesionales ---
 @app.get("/profesionales")
-def listar_profesionales(_: Dict[str, Any] = Depends(get_current_user)) -> List[Dict[str, Any]]:
+def listar_profesionales(current_user: dict = Depends(get_current_user)) -> List[dict]:
     with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM profesionales ORDER BY nombre ASC;").fetchall()
-    return [row_to_profesional(r) for r in rows]
+        rows = conn.execute(
+            "SELECT id, nombre, especialidad, activo FROM profesionales WHERE activo = 1 ORDER BY nombre ASC;"
+        ).fetchall()
+    return rows
 
 
-@app.post("/profesionales", status_code=status.HTTP_201_CREATED)
-async def crear_profesional(
-    payload: ProfesionalIn, _: Dict[str, Any] = Depends(get_current_user)
-) -> Dict[str, Any]:
-    nombre_limpio = payload.nombre.strip()
-    if not nombre_limpio:
-        raise HTTPException(status_code=400, detail="El nombre es obligatorio.")
-
-    disp_json = json.dumps(
-        {k: [f.model_dump() for f in v] for k, v in payload.disponibilidad_por_fecha.items()}
-    )
-    dias_json = json.dumps(payload.dias_trabajo or sorted(payload.disponibilidad_por_fecha.keys()))
-
+@app.post("/profesionales")
+async def crear_profesional(data: ProfesionalCreate, current_user: dict = Depends(get_current_user)) -> dict:
     with get_conn() as conn:
         cur = conn.execute(
-            """
-            INSERT INTO profesionales (nombre, especialidad, telefono, disponibilidad_por_fecha, dias_trabajo)
-            VALUES (?, ?, ?, ?, ?);
-            """,
-            (nombre_limpio, payload.especialidad.strip(), payload.telefono.strip(), disp_json, dias_json),
+            "INSERT INTO profesionales (nombre, especialidad, activo) VALUES (?, ?, 1);",
+            (data.nombre.strip(), data.especialidad.strip()),
         )
-        conn.commit()
-        row = conn.execute(
-            "SELECT * FROM profesionales WHERE id = ?;", (cur.lastrowid,)
-        ).fetchone()
+        new_id = cur.lastrowid
+
+    creado = {
+        "id": new_id,
+        "nombre": data.nombre.strip(),
+        "especialidad": data.especialidad.strip(),
+        "activo": 1,
+    }
     await ws_manager.broadcast({"evento": "profesionales_actualizados"})
-    return row_to_profesional(row)
-
-
-@app.put("/profesionales/{prof_id}")
-async def actualizar_profesional(
-    prof_id: int,
-    payload: ProfesionalIn,
-    _: Dict[str, Any] = Depends(get_current_user),
-) -> Dict[str, Any]:
-    nombre_limpio = payload.nombre.strip()
-    if not nombre_limpio:
-        raise HTTPException(status_code=400, detail="El nombre es obligatorio.")
-
-    disp_json = json.dumps(
-        {k: [f.model_dump() for f in v] for k, v in payload.disponibilidad_por_fecha.items()}
-    )
-    dias_json = json.dumps(payload.dias_trabajo or sorted(payload.disponibilidad_por_fecha.keys()))
-
-    with get_conn() as conn:
-        existe = conn.execute("SELECT id FROM profesionales WHERE id = ?;", (prof_id,)).fetchone()
-        if not existe:
-            raise HTTPException(status_code=404, detail="Profesional no encontrado.")
-        conn.execute(
-            """
-            UPDATE profesionales
-            SET nombre = ?, especialidad = ?, telefono = ?, disponibilidad_por_fecha = ?, dias_trabajo = ?
-            WHERE id = ?;
-            """,
-            (
-                nombre_limpio,
-                payload.especialidad.strip(),
-                payload.telefono.strip(),
-                disp_json,
-                dias_json,
-                prof_id,
-            ),
-        )
-        conn.commit()
-        row = conn.execute("SELECT * FROM profesionales WHERE id = ?;", (prof_id,)).fetchone()
-    await ws_manager.broadcast({"evento": "profesionales_actualizados"})
-    return row_to_profesional(row)
+    return creado
 
 
 @app.delete("/profesionales/{prof_id}")
-async def eliminar_profesional(
-    prof_id: int, _: Dict[str, Any] = Depends(get_current_user)
-) -> Dict[str, str]:
+async def eliminar_profesional(prof_id: int, current_user: dict = Depends(get_current_user)) -> dict:
     with get_conn() as conn:
-        cur = conn.execute("DELETE FROM profesionales WHERE id = ?;", (prof_id,))
-        conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Profesional no encontrado.")
+        conn.execute("UPDATE profesionales SET activo = 0 WHERE id = ?;", (prof_id,))
     await ws_manager.broadcast({"evento": "profesionales_actualizados"})
-    return {"status": "ok"}
+    return {"ok": True, "id": prof_id}
 
 
-# --- Rutas Turnos ---
 @app.get("/turnos")
-def listar_turnos(current_user: Dict[str, Any] = Depends(get_current_user)) -> List[Dict[str, Any]]:
-    es_admin = current_user.get("rol") == "admin"
+def listar_turnos(fecha: Optional[str] = None, current_user: dict = Depends(get_current_user)) -> List[dict]:
     with get_conn() as conn:
-        rows = conn.execute("SELECT * FROM turnos ORDER BY fecha ASC, hora ASC, id ASC;").fetchall()
-    return [row_to_turno(r, es_admin=es_admin) for r in rows]
+        if fecha:
+            rows = conn.execute(
+                """
+                SELECT t.*, p.nombre AS profesional_nombre
+                FROM turnos t
+                LEFT JOIN profesionales p ON p.id = t.profesional_id
+                WHERE t.fecha = ?
+                ORDER BY t.hora ASC, t.id ASC;
+                """,
+                (fecha,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT t.*, p.nombre AS profesional_nombre
+                FROM turnos t
+                LEFT JOIN profesionales p ON p.id = t.profesional_id
+                ORDER BY t.fecha ASC, t.hora ASC, t.id ASC;
+                """
+            ).fetchall()
+    return rows
 
 
-@app.post("/turnos", status_code=status.HTTP_201_CREATED)
-async def crear_turno(
-    payload: TurnoIn, current_user: Dict[str, Any] = Depends(get_current_user)
-) -> Dict[str, Any]:
-    if payload.medio_pago not in MEDIOS_PAGO_VALIDOS:
-        raise HTTPException(status_code=400, detail="Medio de pago inválido.")
-    if payload.estado not in ESTADOS_VALIDOS:
-        raise HTTPException(status_code=400, detail="Estado de turno inválido.")
-    if payload.aviso not in AVISOS_VALIDOS:
-        raise HTTPException(status_code=400, detail="Tipo de aviso inválido.")
-
-    ahora_iso = datetime.now(timezone.utc).isoformat()
-    creado_por_id = current_user["id"]
-    creado_por_nombre = current_user["nombre"]
-
+@app.post("/turnos")
+async def crear_turno(data: TurnoCreate, current_user: dict = Depends(get_current_user)) -> dict:
     with get_conn() as conn:
         cur = conn.execute(
             """
-            INSERT INTO turnos (
-                nombre, telefono, fecha, hora, duracion_minutos, profesional,
-                prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                observaciones, dni, tiene_obra_social, obra_social, plan, nro_afiliado,
-                creado_por_id, creado_por_nombre, creado_en, editado_por_nombre
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);
+            INSERT INTO turnos (fecha, hora, paciente, telefono, obra_social, motivo, estado, profesional_id, creado_por)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
             (
-                payload.nombre.strip(),
-                payload.telefono.strip(),
-                payload.fecha,
-                payload.hora,
-                int(payload.duracion_minutos or 30),
-                payload.profesional.strip(),
-                payload.prestacion.strip(),
-                float(payload.valor or 0),
-                float(payload.pago_profesional or 0),
-                payload.medio_pago,
-                payload.estado,
-                payload.aviso,
-                payload.observaciones or "",
-                payload.dni.strip(),
-                1 if payload.tiene_obra_social else 0,
-                payload.obra_social,
-                payload.plan,
-                payload.nro_afiliado,
-                creado_por_id,
-                creado_por_nombre,
-                ahora_iso,
+                data.fecha.strip(),
+                data.hora.strip(),
+                data.paciente.strip(),
+                data.telefono.strip(),
+                data.obra_social.strip(),
+                data.motivo.strip(),
+                data.estado.strip() or "pendiente",
+                data.profesional_id,
+                current_user["username"],
             ),
         )
-        conn.commit()
-        row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (cur.lastrowid,)).fetchone()
+        new_id = cur.lastrowid
+        creado = conn.execute(
+            """
+            SELECT t.*, p.nombre AS profesional_nombre
+            FROM turnos t
+            LEFT JOIN profesionales p ON p.id = t.profesional_id
+            WHERE t.id = ?;
+            """,
+            (new_id,),
+        ).fetchone()
 
     await ws_manager.broadcast({"evento": "turnos_actualizados"})
-    es_admin = current_user.get("rol") == "admin"
-    return row_to_turno(row, es_admin=es_admin)
+    return creado or {"id": new_id}
 
 
 @app.put("/turnos/{turno_id}")
-async def actualizar_turno(
-    turno_id: int,
-    payload: TurnoUpdate,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-) -> Dict[str, Any]:
+async def actualizar_turno(turno_id: int, data: TurnoUpdate, current_user: dict = Depends(get_current_user)) -> dict:
+    campos = []
+    valores: List[Any] = []
+    payload = data.model_dump(exclude_unset=True)
+
+    for clave, valor in payload.items():
+        campos.append(f"{clave} = ?")
+        valores.append(valor.strip() if isinstance(valor, str) else valor)
+
+    if not campos:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No se enviaron campos para actualizar")
+
+    valores.append(turno_id)
+
     with get_conn() as conn:
-        existente = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
-        if not existente:
-            raise HTTPException(status_code=404, detail="Turno no encontrado.")
-
-        creado_por_id = existente["creado_por_id"]
-        creado_por_nombre = existente["creado_por_nombre"] or current_user["nombre"]
-
-        conn.execute(
+        conn.execute(f"UPDATE turnos SET {', '.join(campos)} WHERE id = ?;", tuple(valores))
+        actualizado = conn.execute(
             """
-            UPDATE turnos
-            SET nombre = ?, telefono = ?, fecha = ?, hora = ?, duracion_minutos = ?,
-                profesional = ?, prestacion = ?, valor = ?, pago_profesional = ?,
-                medio_pago = ?, estado = ?, aviso = ?, observaciones = ?, dni = ?,
-                tiene_obra_social = ?, obra_social = ?, plan = ?, nro_afiliado = ?,
-                creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?
-            WHERE id = ?;
+            SELECT t.*, p.nombre AS profesional_nombre
+            FROM turnos t
+            LEFT JOIN profesionales p ON p.id = t.profesional_id
+            WHERE t.id = ?;
             """,
-            (
-                payload.nombre.strip(),
-                payload.telefono.strip(),
-                payload.fecha,
-                payload.hora,
-                int(payload.duracion_minutos or 30),
-                payload.profesional.strip(),
-                payload.prestacion.strip(),
-                float(payload.valor or 0),
-                float(payload.pago_profesional or 0),
-                payload.medio_pago,
-                payload.estado,
-                payload.aviso,
-                payload.observaciones or "",
-                payload.dni.strip(),
-                1 if payload.tiene_obra_social else 0,
-                payload.obra_social,
-                payload.plan,
-                payload.nro_afiliado,
-                creado_por_id,
-                creado_por_nombre,
-                current_user["nombre"],
-                turno_id,
-            ),
-        )
-        conn.commit()
-        row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
+            (turno_id,),
+        ).fetchone()
+
+    if not actualizado:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Turno no encontrado")
 
     await ws_manager.broadcast({"evento": "turnos_actualizados"})
-    es_admin = current_user.get("rol") == "admin"
-    return row_to_turno(row, es_admin=es_admin)
+    return actualizado
 
 
 @app.delete("/turnos/{turno_id}")
-async def eliminar_turno(
-    turno_id: int, _: Dict[str, Any] = Depends(get_current_user)
-) -> Dict[str, str]:
+async def eliminar_turno(turno_id: int, current_user: dict = Depends(get_current_user)) -> dict:
     with get_conn() as conn:
-        cur = conn.execute("DELETE FROM turnos WHERE id = ?;", (turno_id,))
-        conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Turno no encontrado.")
+        conn.execute("DELETE FROM turnos WHERE id = ?;", (turno_id,))
     await ws_manager.broadcast({"evento": "turnos_actualizados"})
-    return {"status": "ok"}
+    return {"ok": True, "id": turno_id}
