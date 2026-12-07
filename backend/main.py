@@ -262,7 +262,7 @@ def init_db() -> None:
             if "editado_por_nombre" not in cols:
                 conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
 
-            admin_existe = conn.execute(
+        admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
         ).fetchone()
         if not admin_existe:
