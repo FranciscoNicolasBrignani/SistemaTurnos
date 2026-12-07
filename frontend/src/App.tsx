@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import './styles.css';
 
 const MEDIOS_PAGO = [
@@ -93,7 +93,7 @@ const SLOTS_TARDE = [
   '18:30',
 ] as const;
 
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = 'https://agenda-consultorio-api-9hcl.onrender.com';
 const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
 const STORAGE_RECORDATORIOS_KEY = 'recordatorios_falta_pago_v1';
 const STORAGE_SESION_KEY = 'agenda_sesion_usuario_v1';
@@ -453,6 +453,11 @@ function App() {
 
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [profesionales, setProfesionales] = useState<Profesional[]>([]);
+  const [wsConectado, setWsConectado] = useState(false);
+
+  // Mensaje de acción en curso y bloqueo anti-doble-clic por operación
+  const [mensajeAccion, setMensajeAccion] = useState<string>('');
+  const [idsOcupados, setIdsOcupados] = useState<Set<string>>(new Set());
 
   // Recordatorios de turnos registrados con "Falta pagar" tras 2 horas
   const [registrosRecordatorio, setRegistrosRecordatorio] = useState<
@@ -521,63 +526,146 @@ function App() {
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
 
+  const marcarOcupado = useCallback((clave: string, mensaje: string) => {
+    setMensajeAccion(mensaje);
+    setIdsOcupados((prev) => {
+      const next = new Set(prev);
+      next.add(clave);
+      return next;
+    });
+  }, []);
+
+  const liberarOcupado = useCallback((clave: string) => {
+    setIdsOcupados((prev) => {
+      const next = new Set(prev);
+      next.delete(clave);
+      setMensajeAccion((actual) => (next.size === 0 ? '' : actual));
+      return next;
+    });
+  }, []);
+
   const authHeaders = useMemo((): Record<string, string> => {
     return sesion?.token ? { Authorization: `Bearer ${sesion.token}` } : {};
   }, [sesion]);
 
-  const cerrarSesion = () => {
+  const cerrarSesion = useCallback(() => {
     guardarSesionStorage(null);
     setSesion(null);
     setTurnos([]);
     setProfesionales([]);
     setFiltroRecepcionista('TODOS');
     setAuthError(null);
-  };
+    setMensajeAccion('');
+    setIdsOcupados(new Set());
+  }, []);
 
-  const obtenerTurnos = async (tokenOverride?: string): Promise<Turno[]> => {
-    const token = tokenOverride || sesion?.token;
-    if (!token) return [];
-    try {
-      const response = await fetch(`${API_BASE}/turnos`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.status === 401) {
-        cerrarSesion();
+  const obtenerTurnos = useCallback(
+    async (tokenOverride?: string): Promise<Turno[]> => {
+      const token = tokenOverride || sesion?.token;
+      if (!token) return [];
+      try {
+        const response = await fetch(`${API_BASE}/turnos`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (response.status === 401) {
+          cerrarSesion();
+          return [];
+        }
+        const data = await response.json();
+        const lista = Array.isArray(data) ? data : [];
+        setTurnos(lista);
+        return lista;
+      } catch (error) {
+        console.error('Error con la carga de turnos', error);
         return [];
       }
-      const data = await response.json();
-      const lista = Array.isArray(data) ? data : [];
-      setTurnos(lista);
-      return lista;
-    } catch (error) {
-      console.error('Error con la carga de turnos', error);
-      return [];
-    }
-  };
+    },
+    [sesion?.token, cerrarSesion]
+  );
 
-  const obtenerProfesionales = async (tokenOverride?: string) => {
-    const token = tokenOverride || sesion?.token;
-    if (!token) return;
-    try {
-      const response = await fetch(`${API_BASE}/profesionales`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.status === 401) {
-        cerrarSesion();
-        return;
+  const obtenerProfesionales = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride || sesion?.token;
+      if (!token) return;
+      try {
+        const response = await fetch(`${API_BASE}/profesionales`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (response.status === 401) {
+          cerrarSesion();
+          return;
+        }
+        const data = await response.json();
+        setProfesionales(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.error('Error con la carga de profesionales', error);
       }
-      const data = await response.json();
-      setProfesionales(Array.isArray(data) ? data : []);
-    } catch (error) {
-      console.error('Error con la carga de profesionales', error);
-    }
-  };
+    },
+    [sesion?.token, cerrarSesion]
+  );
 
   useEffect(() => {
     if (!sesion?.token) return;
     obtenerTurnos(sesion.token);
     obtenerProfesionales(sesion.token);
-  }, [sesion?.token]);
+  }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
+
+  // WebSocket para sincronización en tiempo real entre PCs
+  useEffect(() => {
+    if (!sesion?.token) return;
+
+    let cerradoIntencionalmente = false;
+    let reconexionTimer: number | undefined;
+    let socket: WebSocket | null = null;
+
+    const baseLimpia = API_BASE.replace(/\/+$/, '');
+    const wsUrl = `${baseLimpia.replace(/^http/i, 'ws')}/ws`;
+
+    const conectar = () => {
+      if (cerradoIntencionalmente) return;
+      socket = new WebSocket(wsUrl);
+
+      socket.onopen = () => {
+        setWsConectado(true);
+      };
+
+      socket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data?.evento === 'turnos_actualizados') {
+            obtenerTurnos(sesion.token);
+          } else if (data?.evento === 'profesionales_actualizados') {
+            obtenerProfesionales(sesion.token);
+            obtenerTurnos(sesion.token);
+          } else {
+            obtenerTurnos(sesion.token);
+          }
+        } catch {
+          obtenerTurnos(sesion.token);
+        }
+      };
+
+      socket.onclose = () => {
+        setWsConectado(false);
+        if (!cerradoIntencionalmente) {
+          reconexionTimer = window.setTimeout(conectar, 800);
+        }
+      };
+
+      socket.onerror = () => {
+        socket?.close();
+      };
+    };
+
+    conectar();
+
+    return () => {
+      cerradoIntencionalmente = true;
+      setWsConectado(false);
+      if (reconexionTimer) window.clearTimeout(reconexionTimer);
+      socket?.close();
+    };
+  }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
 
   useEffect(() => {
     guardarRecordatoriosStorage(registrosRecordatorio);
@@ -602,18 +690,20 @@ function App() {
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (cargandoAuth) return;
     setAuthError(null);
     setCargandoAuth(true);
 
     const url =
       modoAuth === 'login' ? `${API_BASE}/auth/login` : `${API_BASE}/auth/register`;
 
+    const usuarioIngresado = authEmail.trim();
     const payload =
       modoAuth === 'login'
-        ? { email: authEmail.trim(), password: authPassword }
+        ? { username: usuarioIngresado, password: authPassword }
         : {
             nombre: authNombre.trim(),
-            email: authEmail.trim(),
+            email: usuarioIngresado,
             password: authPassword,
             rol: 'recepcion',
           };
@@ -639,8 +729,8 @@ function App() {
 
       const nuevaSesion: UsuarioSesion = {
         id: data.usuario?.id ?? 0,
-        nombre: data.usuario?.nombre ?? authNombre.trim() ?? authEmail.trim(),
-        email: data.usuario?.email ?? authEmail.trim(),
+        nombre: data.usuario?.nombre ?? authNombre.trim() ?? usuarioIngresado,
+        email: data.usuario?.email ?? usuarioIngresado,
         rol: data.usuario?.rol === 'admin' ? 'admin' : 'recepcion',
         token: data.access_token,
       };
@@ -700,8 +790,13 @@ function App() {
   }, [turnos, registrosRecordatorio, ahoraTickMs]);
 
   const marcarTurnoComoPagadoRapido = async (turno: Turno) => {
+    const clavePago = `pagar-turno-${turno.id}`;
+    if (idsOcupados.has(clavePago)) return;
+
     setMensajeError(null);
     setMensajeExito(null);
+    marcarOcupado(clavePago, `Marcando turno de ${turno.nombre} como pagado...`);
+
     const tieneOS = Boolean(turno.tiene_obra_social);
     const payload = {
       nombre: turno.nombre,
@@ -743,6 +838,8 @@ function App() {
     } catch (error) {
       console.error('Error al actualizar estado a Pago:', error);
       setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(clavePago);
     }
   };
 
@@ -1040,6 +1137,11 @@ function App() {
 
   const guardarProfesional = async (e: React.FormEvent) => {
     e.preventDefault();
+    const claveProf = editandoProfId
+      ? `editar-profesional-${editandoProfId}`
+      : 'crear-profesional';
+    if (idsOcupados.has(claveProf)) return;
+
     setMensajeError(null);
     setMensajeExito(null);
 
@@ -1053,6 +1155,11 @@ function App() {
       setMensajeError(errorDisp);
       return;
     }
+
+    marcarOcupado(
+      claveProf,
+      editandoProfId ? 'Actualizando profesional...' : 'Agregando profesional...'
+    );
 
     const diasOrdenados = Object.keys(dispPorFecha).sort();
 
@@ -1096,12 +1203,19 @@ function App() {
     } catch (error) {
       console.error('Error al guardar profesional:', error);
       setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(claveProf);
     }
   };
 
   const eliminarProfesional = async (id: number) => {
+    const claveBorrarProf = `borrar-profesional-${id}`;
+    if (idsOcupados.has(claveBorrarProf)) return;
+
     setMensajeError(null);
     setMensajeExito(null);
+    marcarOcupado(claveBorrarProf, 'Eliminando profesional...');
+
     try {
       const response = await fetch(`${API_BASE}/profesionales/${id}`, {
         method: 'DELETE',
@@ -1127,6 +1241,8 @@ function App() {
     } catch (error) {
       console.error('Error al eliminar profesional:', error);
       setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(claveBorrarProf);
     }
   };
 
@@ -1242,8 +1358,12 @@ function App() {
   }, [turnos, fechaTabla, profesionalTabla]);
 
   const eliminarTurno = async (id: number) => {
+    const claveBorrar = `borrar-turno-${id}`;
+    if (idsOcupados.has(claveBorrar)) return;
+
     setMensajeError(null);
     setMensajeExito(null);
+    marcarOcupado(claveBorrar, 'Eliminando turno...');
 
     try {
       const response = await fetch(`${API_BASE}/turnos/${id}`, {
@@ -1263,11 +1383,16 @@ function App() {
     } catch (error) {
       console.error('Error al eliminar el turno', error);
       setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(claveBorrar);
     }
   };
 
   const editarTurno = async (id: number) => {
     if (!turnoEditando) return;
+    const claveEditar = `editar-turno-${id}`;
+    if (idsOcupados.has(claveEditar)) return;
+
     setMensajeError(null);
     setMensajeExito(null);
 
@@ -1290,6 +1415,8 @@ function App() {
       return;
     }
 
+    marcarOcupado(claveEditar, 'Guardando cambios del turno...');
+
     const tieneOS = Boolean(turnoEditando.tiene_obra_social);
     const turnoActualizado = {
       nombre: turnoEditando.nombre,
@@ -1311,6 +1438,7 @@ function App() {
       nro_afiliado: tieneOS ? turnoEditando.nro_afiliado?.trim() || null : null,
       observaciones: turnoEditando.observaciones || '',
     };
+
     try {
       const response = await fetch(`${API_BASE}/turnos/${id}`, {
         method: 'PUT',
@@ -1342,6 +1470,8 @@ function App() {
     } catch (error) {
       console.error('Error al editar el turno', error);
       setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(claveEditar);
     }
   };
 
@@ -1371,6 +1501,9 @@ function App() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const claveCrear = 'crear-turno';
+    if (idsOcupados.has(claveCrear)) return;
+
     setMensajeError(null);
     setMensajeExito(null);
 
@@ -1391,6 +1524,8 @@ function App() {
       setMensajeError(errorValidacion);
       return;
     }
+
+    marcarOcupado(claveCrear, 'Guardando turno...');
 
     const nuevoTurno = {
       nombre,
@@ -1474,6 +1609,8 @@ function App() {
     } catch (error) {
       console.error('Error al guardar el turno: ', error);
       setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(claveCrear);
     }
   };
 
@@ -1582,6 +1719,13 @@ function App() {
     [turnosDelDia, turnosOcupadosBase]
   );
 
+  const guardandoTurnoNuevo = idsOcupados.has('crear-turno');
+  const guardandoEdicionTurno =
+    turnoEditando !== null && idsOcupados.has(`editar-turno-${turnoEditando.id}`);
+  const guardandoProfesional =
+    idsOcupados.has('crear-profesional') ||
+    (editandoProfId !== null && idsOcupados.has(`editar-profesional-${editandoProfId}`));
+
   const claseMensajeError = `mensaje-error ${
     mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
   }`;
@@ -1609,19 +1753,27 @@ function App() {
                   placeholder="Ej: Lucía Fernández"
                   value={authNombre}
                   onChange={(e) => setAuthNombre(e.target.value)}
+                  disabled={cargandoAuth}
                   required
                 />
               </div>
             )}
 
             <div className="campo">
-              <label htmlFor="authEmail">Correo electrónico</label>
+              <label htmlFor="authEmail">
+                {modoAuth === 'login' ? 'Usuario o correo electrónico' : 'Correo electrónico'}
+              </label>
               <input
                 id="authEmail"
-                type="email"
-                placeholder="recepcion@clinica.com"
+                type={modoAuth === 'login' ? 'text' : 'email'}
+                placeholder={
+                  modoAuth === 'login'
+                    ? 'admin o recepcion@clinica.com'
+                    : 'recepcion@clinica.com'
+                }
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
+                disabled={cargandoAuth}
                 required
               />
             </div>
@@ -1634,6 +1786,7 @@ function App() {
                 placeholder="Ingresá tu contraseña"
                 value={authPassword}
                 onChange={(e) => setAuthPassword(e.target.value)}
+                disabled={cargandoAuth}
                 required
               />
             </div>
@@ -1657,6 +1810,7 @@ function App() {
             <button
               type="button"
               className="btn-sm btn-secundario"
+              disabled={cargandoAuth}
               onClick={() => {
                 setAuthError(null);
                 setModoAuth(modoAuth === 'login' ? 'register' : 'login');
@@ -1702,6 +1856,10 @@ function App() {
               if (fila.tipo === 'turno') {
                 const { turno } = fila;
                 const estaPagado = turno.estado === 'Pago';
+                const ocupadaFilaTurno =
+                  idsOcupados.has(`borrar-turno-${turno.id}`) ||
+                  idsOcupados.has(`editar-turno-${turno.id}`);
+
                 return (
                   <tr
                     key={fila.key}
@@ -1742,6 +1900,7 @@ function App() {
                         <button
                           type="button"
                           className="btn-ver-calendario btn-sm"
+                          disabled={ocupadaFilaTurno}
                           onClick={() => setTurnoViendoDetalle(turno)}
                         >
                           Ver turno
@@ -1749,6 +1908,7 @@ function App() {
                         <button
                           type="button"
                           className="btn-editar btn-sm"
+                          disabled={ocupadaFilaTurno}
                           onClick={() => abrirEditor(turno)}
                         >
                           Editar
@@ -1756,9 +1916,12 @@ function App() {
                         <button
                           type="button"
                           className="btn-eliminar btn-sm"
+                          disabled={ocupadaFilaTurno}
                           onClick={() => eliminarTurno(turno.id)}
                         >
-                          Eliminar
+                          {idsOcupados.has(`borrar-turno-${turno.id}`)
+                            ? 'Eliminando...'
+                            : 'Eliminar'}
                         </button>
                       </div>
                     </td>
@@ -1794,6 +1957,7 @@ function App() {
                       <button
                         type="button"
                         className="btn-agendar-slot btn-sm"
+                        disabled={guardandoTurnoNuevo}
                         onClick={() => seleccionarSlotLibre(slot)}
                       >
                         Agendar
@@ -1814,16 +1978,25 @@ function App() {
       {/* CABECERA DE SESIÓN */}
       <div className="barra-superior-prof">
         <span>
-          Sesión activa: <strong>{sesion.nombre}</strong> ({sesion.rol})
+          Sesión activa: <strong>{sesion.nombre}</strong> ({sesion.rol}) ·{' '}
+          <small>{wsConectado ? 'Sincronizado en tiempo real' : 'Reconectando...'}</small>
         </span>
         <button
           type="button"
           className="btn-cancelar btn-sm"
+          disabled={idsOcupados.size > 0}
           onClick={cerrarSesion}
         >
           Cerrar sesión
         </button>
       </div>
+
+      {/* AVISO DE ACCIÓN EN CURSO */}
+      {mensajeAccion && (
+        <div className="mensaje-exito" role="status">
+          {mensajeAccion}
+        </div>
+      )}
 
       {/* RECORDATORIO AUTOMÁTICO TRAS 2 HORAS SIN PAGO */}
       {recordatoriosPendientes2Horas.length > 0 && (
@@ -1838,41 +2011,46 @@ function App() {
           </div>
 
           <div className="recordatorio-whatsapp-lista">
-            {recordatoriosPendientes2Horas.map((turno) => (
-              <div key={turno.id} className="recordatorio-whatsapp-item">
-                <div className="recordatorio-whatsapp-info">
-                  <strong>{turno.nombre}</strong> · Tel: {turno.telefono || 'Sin teléfono'}
-                  <div>
-                    Turno: {formatearFecha(turno.fecha)} a las {turno.hora} hs ({turno.profesional}) ·{' '}
-                    {formatearMoneda(turno.valor)}
+            {recordatoriosPendientes2Horas.map((turno) => {
+              const pagandoTurno = idsOcupados.has(`pagar-turno-${turno.id}`);
+              return (
+                <div key={turno.id} className="recordatorio-whatsapp-item">
+                  <div className="recordatorio-whatsapp-info">
+                    <strong>{turno.nombre}</strong> · Tel: {turno.telefono || 'Sin teléfono'}
+                    <div>
+                      Turno: {formatearFecha(turno.fecha)} a las {turno.hora} hs ({turno.profesional}) ·{' '}
+                      {formatearMoneda(turno.valor)}
+                    </div>
+                  </div>
+                  <div className="recordatorio-whatsapp-acciones">
+                    <a
+                      href={construirUrlWhatsApp(turno.telefono, turno)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn_reservar btn-sm"
+                    >
+                      Enviar WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      className="btn-editar btn-sm"
+                      disabled={pagandoTurno}
+                      onClick={() => marcarTurnoComoPagadoRapido(turno)}
+                    >
+                      {pagandoTurno ? 'Guardando...' : 'Marcar Pago'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-cancelar btn-sm"
+                      disabled={pagandoTurno}
+                      onClick={() => descartarRecordatorioTurno(turno.id)}
+                    >
+                      Descartar
+                    </button>
                   </div>
                 </div>
-                <div className="recordatorio-whatsapp-acciones">
-                  <a
-                    href={construirUrlWhatsApp(turno.telefono, turno)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn_reservar btn-sm"
-                  >
-                    Enviar WhatsApp
-                  </a>
-                  <button
-                    type="button"
-                    className="btn-editar btn-sm"
-                    onClick={() => marcarTurnoComoPagadoRapido(turno)}
-                  >
-                    Marcar Pago
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-cancelar btn-sm"
-                    onClick={() => descartarRecordatorioTurno(turno.id)}
-                  >
-                    Descartar
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -1882,6 +2060,7 @@ function App() {
         <button
           type="button"
           className="btn_reservar"
+          disabled={guardandoProfesional}
           onClick={() => {
             setMensajeError(null);
             if (mostrarFormProfesional) {
@@ -1918,6 +2097,7 @@ function App() {
                 placeholder="Ej: Dra. Mariana López"
                 value={profNombre}
                 onChange={(e) => setProfNombre(e.target.value)}
+                disabled={guardandoProfesional}
                 required
               />
             </div>
@@ -1930,6 +2110,7 @@ function App() {
                 placeholder="Ej: Ortodoncia, Clínica"
                 value={profEspecialidad}
                 onChange={(e) => setProfEspecialidad(e.target.value)}
+                disabled={guardandoProfesional}
               />
             </div>
 
@@ -1941,6 +2122,7 @@ function App() {
                 placeholder="Ej: 223 456-7890"
                 value={profTelefono}
                 onChange={(e) => setProfTelefono(e.target.value)}
+                disabled={guardandoProfesional}
               />
             </div>
 
@@ -1954,6 +2136,7 @@ function App() {
                   <button
                     type="button"
                     className="btn-sm btn-secundario"
+                    disabled={guardandoProfesional}
                     onClick={() => cambiarMesCalendario(-1)}
                   >
                     ‹ Mes anterior
@@ -1964,6 +2147,7 @@ function App() {
                   <button
                     type="button"
                     className="btn-sm btn-secundario"
+                    disabled={guardandoProfesional}
                     onClick={() => cambiarMesCalendario(1)}
                   >
                     Mes siguiente ›
@@ -1973,6 +2157,7 @@ function App() {
                   <button
                     type="button"
                     className="btn-sm btn-agendar-slot"
+                    disabled={guardandoProfesional}
                     onClick={seleccionarHabilesDelMes}
                   >
                     Marcar Lun–Vie del mes
@@ -1980,6 +2165,7 @@ function App() {
                   <button
                     type="button"
                     className="btn-sm btn-limpiar-filtros"
+                    disabled={guardandoProfesional}
                     onClick={limpiarDiasDelMes}
                   >
                     Limpiar mes
@@ -2009,6 +2195,7 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
+                      disabled={guardandoProfesional}
                       className={`calendario-celda dia-btn ${
                         tieneHorario ? 'seleccionado' : ''
                       } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
@@ -2035,6 +2222,7 @@ function App() {
                         <input
                           type="time"
                           value={franja.desde}
+                          disabled={guardandoProfesional}
                           onChange={(e) =>
                             actualizarFranjaEnFecha(
                               fechaActivaEdicion,
@@ -2048,6 +2236,7 @@ function App() {
                         <input
                           type="time"
                           value={franja.hasta}
+                          disabled={guardandoProfesional}
                           onChange={(e) =>
                             actualizarFranjaEnFecha(
                               fechaActivaEdicion,
@@ -2060,6 +2249,7 @@ function App() {
                         <button
                           type="button"
                           className="btn-eliminar btn-sm"
+                          disabled={guardandoProfesional}
                           onClick={() => eliminarFranjaDeFecha(fechaActivaEdicion, i)}
                         >
                           Quitar
@@ -2079,17 +2269,20 @@ function App() {
                   <input
                     type="time"
                     value={nuevaDesde}
+                    disabled={guardandoProfesional}
                     onChange={(e) => setNuevaDesde(e.target.value)}
                   />
                   <label>Hasta:</label>
                   <input
                     type="time"
                     value={nuevaHasta}
+                    disabled={guardandoProfesional}
                     onChange={(e) => setNuevaHasta(e.target.value)}
                   />
                   <button
                     type="button"
                     className="btn-sm btn-agendar-slot"
+                    disabled={guardandoProfesional}
                     onClick={agregarFranjaAFechaActiva}
                   >
                     + Agregar horario a este día
@@ -2099,12 +2292,21 @@ function App() {
             </div>
 
             <div className="prof-acciones-form">
-              <button type="submit" className="btn_reservar">
-                {editandoProfId ? 'Actualizar Profesional' : 'Guardar Profesional'}
+              <button
+                type="submit"
+                className="btn_reservar"
+                disabled={guardandoProfesional}
+              >
+                {guardandoProfesional
+                  ? 'Guardando...'
+                  : editandoProfId
+                    ? 'Actualizar Profesional'
+                    : 'Guardar Profesional'}
               </button>
               <button
                 type="button"
                 className="btn-cancelar"
+                disabled={guardandoProfesional}
                 onClick={() => {
                   limpiarFormularioProfesional();
                   setMostrarFormProfesional(false);
@@ -2129,6 +2331,7 @@ function App() {
             placeholder="Ej: Nicolás Pérez"
             value={nombre}
             onChange={(e) => setNombre(e.target.value)}
+            disabled={guardandoTurnoNuevo}
             required
           />
         </div>
@@ -2141,6 +2344,7 @@ function App() {
             placeholder="Ej: 223 1534-5678"
             value={telefono}
             onChange={(e) => setTelefono(e.target.value)}
+            disabled={guardandoTurnoNuevo}
             required
           />
         </div>
@@ -2151,6 +2355,7 @@ function App() {
             id="fecha"
             type="date"
             value={fecha}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => {
               const nuevaFecha = e.target.value;
               setFecha(nuevaFecha);
@@ -2167,6 +2372,7 @@ function App() {
             id="horario"
             type="time"
             value={hora}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => {
               setHora(e.target.value);
               if (mensajeError) setMensajeError(null);
@@ -2184,7 +2390,7 @@ function App() {
               setProfesional(e.target.value);
               if (mensajeError) setMensajeError(null);
             }}
-            disabled={profesionalesRegistradosNombres.length === 0}
+            disabled={profesionalesRegistradosNombres.length === 0 || guardandoTurnoNuevo}
             required
           >
             {profesionalesRegistradosNombres.length === 0 ? (
@@ -2226,6 +2432,7 @@ function App() {
             placeholder="Ej: Limpieza, Consulta, Control"
             value={prestacion}
             onChange={(e) => setPrestacion(e.target.value)}
+            disabled={guardandoTurnoNuevo}
             required
           />
         </div>
@@ -2235,6 +2442,7 @@ function App() {
           <select
             id="duracion"
             value={duracionMinutos}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setDuracionMinutos(Number(e.target.value))}
           >
             {DURACIONES_OPCIONES.map((op) => (
@@ -2254,6 +2462,7 @@ function App() {
             step="0.01"
             placeholder="0"
             value={valor}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setValor(e.target.value)}
           />
         </div>
@@ -2267,6 +2476,7 @@ function App() {
             step="0.01"
             placeholder="0 (sin pagar aún)"
             value={pagoProfesional}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setPagoProfesional(e.target.value)}
           />
         </div>
@@ -2277,6 +2487,7 @@ function App() {
             id="medioPago"
             className={`select-coloreado select-pago-${slugClase(medioPago)}`}
             value={medioPago}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setMedioPago(e.target.value as MedioPago)}
           >
             {MEDIOS_PAGO.map((opcion) => (
@@ -2293,6 +2504,7 @@ function App() {
             id="estado"
             className={`select-coloreado select-estado-${slugClase(estado)}`}
             value={estado}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setEstado(e.target.value as EstadoTurno)}
           >
             {ESTADOS.map((opcion) => (
@@ -2309,6 +2521,7 @@ function App() {
             id="aviso"
             className={`select-coloreado select-aviso-${slugClase(aviso)}`}
             value={aviso}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setAviso(e.target.value as AvisoAlta)}
           >
             {AVISOS_ALTA.map((opcion) => (
@@ -2326,6 +2539,7 @@ function App() {
             type="text"
             placeholder="Ej: 35123456"
             value={dni}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setDni(e.target.value)}
             required
           />
@@ -2337,6 +2551,7 @@ function App() {
               id="tieneObraSocial"
               type="checkbox"
               checked={tieneObraSocial}
+              disabled={guardandoTurnoNuevo}
               onChange={(e) => {
                 const checked = e.target.checked;
                 setTieneObraSocial(checked);
@@ -2360,6 +2575,7 @@ function App() {
                 type="text"
                 placeholder="Ej: OSDE"
                 value={obraSocial}
+                disabled={guardandoTurnoNuevo}
                 onChange={(e) => setObraSocial(e.target.value)}
                 required
               />
@@ -2372,6 +2588,7 @@ function App() {
                 type="text"
                 placeholder="Ej: 210"
                 value={plan}
+                disabled={guardandoTurnoNuevo}
                 onChange={(e) => setPlan(e.target.value)}
                 required
               />
@@ -2384,6 +2601,7 @@ function App() {
                 type="text"
                 placeholder="Ej: 123456789/01"
                 value={nroAfiliado}
+                disabled={guardandoTurnoNuevo}
                 onChange={(e) => setNroAfiliado(e.target.value)}
                 required
               />
@@ -2398,6 +2616,7 @@ function App() {
             rows={3}
             placeholder="Notas adicionales para recepción o el profesional..."
             value={observaciones}
+            disabled={guardandoTurnoNuevo}
             onChange={(e) => setObservaciones(e.target.value)}
           />
         </div>
@@ -2415,9 +2634,9 @@ function App() {
         <button
           type="submit"
           className="btn_reservar"
-          disabled={profesionalesRegistradosNombres.length === 0}
+          disabled={profesionalesRegistradosNombres.length === 0 || guardandoTurnoNuevo}
         >
-          Reservar Turno
+          {guardandoTurnoNuevo ? 'Guardando turno...' : 'Reservar Turno'}
         </button>
       </form>
 
@@ -2580,6 +2799,10 @@ function App() {
               <tbody>
                 {profesionales.map((p) => {
                   const cantDias = Object.keys(p.disponibilidad_por_fecha || {}).length;
+                  const ocupadaFilaProf =
+                    idsOcupados.has(`borrar-profesional-${p.id}`) ||
+                    idsOcupados.has(`editar-profesional-${p.id}`);
+
                   return (
                     <tr key={p.id}>
                       <td className="celda-paciente">{p.nombre}</td>
@@ -2601,6 +2824,7 @@ function App() {
                           <button
                             type="button"
                             className="btn-editar btn-sm"
+                            disabled={ocupadaFilaProf}
                             onClick={() => empezarEditarProfesional(p)}
                           >
                             Editar
@@ -2608,9 +2832,12 @@ function App() {
                           <button
                             type="button"
                             className="btn-eliminar btn-sm"
+                            disabled={ocupadaFilaProf}
                             onClick={() => eliminarProfesional(p.id)}
                           >
-                            Eliminar
+                            {idsOcupados.has(`borrar-profesional-${p.id}`)
+                              ? 'Eliminando...'
+                              : 'Eliminar'}
                           </button>
                         </div>
                       </td>
@@ -2877,6 +3104,7 @@ function App() {
                 <input
                   type="text"
                   value={turnoEditando.nombre}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({ ...turnoEditando, nombre: e.target.value })
                   }
@@ -2889,6 +3117,7 @@ function App() {
                   type="text"
                   placeholder="Ej: 35123456"
                   value={turnoEditando.dni || ''}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({ ...turnoEditando, dni: e.target.value })
                   }
@@ -2899,6 +3128,7 @@ function App() {
                 <input
                   type="text"
                   value={turnoEditando.telefono}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({ ...turnoEditando, telefono: e.target.value })
                   }
@@ -2910,6 +3140,7 @@ function App() {
                 <input
                   type="date"
                   value={turnoEditando.fecha}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) => {
                     setTurnoEditando({ ...turnoEditando, fecha: e.target.value });
                     if (mensajeError) setMensajeError(null);
@@ -2922,6 +3153,7 @@ function App() {
                 <input
                   type="time"
                   value={turnoEditando.hora}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) => {
                     setTurnoEditando({ ...turnoEditando, hora: e.target.value });
                     if (mensajeError) setMensajeError(null);
@@ -2933,6 +3165,7 @@ function App() {
                 <label>Duración</label>
                 <select
                   value={turnoEditando.duracion_minutos || 30}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -2951,6 +3184,7 @@ function App() {
                 <label>Profesional</label>
                 <select
                   value={turnoEditando.profesional}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) => {
                     setTurnoEditando({
                       ...turnoEditando,
@@ -2973,6 +3207,7 @@ function App() {
                 <input
                   type="text"
                   value={turnoEditando.prestacion}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({ ...turnoEditando, prestacion: e.target.value })
                   }
@@ -2986,6 +3221,7 @@ function App() {
                   min="0"
                   step="0.01"
                   value={turnoEditando.valor}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -3001,6 +3237,7 @@ function App() {
                   min="0"
                   step="0.01"
                   value={turnoEditando.pago_profesional}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -3016,6 +3253,7 @@ function App() {
                     turnoEditando.medio_pago
                   )}`}
                   value={turnoEditando.medio_pago}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -3037,6 +3275,7 @@ function App() {
                     turnoEditando.estado
                   )}`}
                   value={turnoEditando.estado}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -3058,6 +3297,7 @@ function App() {
                     turnoEditando.aviso
                   )}`}
                   value={turnoEditando.aviso}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -3079,6 +3319,7 @@ function App() {
                     id="editar-tiene-obra-social"
                     type="checkbox"
                     checked={Boolean(turnoEditando.tiene_obra_social)}
+                    disabled={guardandoEdicionTurno}
                     onChange={(e) => {
                       const checked = e.target.checked;
                       setTurnoEditando({
@@ -3102,6 +3343,7 @@ function App() {
                       type="text"
                       placeholder="Ej: OSDE"
                       value={turnoEditando.obra_social || ''}
+                      disabled={guardandoEdicionTurno}
                       onChange={(e) =>
                         setTurnoEditando({
                           ...turnoEditando,
@@ -3117,6 +3359,7 @@ function App() {
                       type="text"
                       placeholder="Ej: 210"
                       value={turnoEditando.plan || ''}
+                      disabled={guardandoEdicionTurno}
                       onChange={(e) =>
                         setTurnoEditando({
                           ...turnoEditando,
@@ -3131,6 +3374,7 @@ function App() {
                       type="text"
                       placeholder="Ej: 123456789/01"
                       value={turnoEditando.nro_afiliado || ''}
+                      disabled={guardandoEdicionTurno}
                       onChange={(e) =>
                         setTurnoEditando({
                           ...turnoEditando,
@@ -3147,6 +3391,7 @@ function App() {
                 <textarea
                   rows={3}
                   value={turnoEditando.observaciones || ''}
+                  disabled={guardandoEdicionTurno}
                   onChange={(e) =>
                     setTurnoEditando({
                       ...turnoEditando,
@@ -3166,6 +3411,7 @@ function App() {
                 <button
                   type="button"
                   className="btn-cancelar"
+                  disabled={guardandoEdicionTurno}
                   onClick={() => {
                     setModalAbierto(false);
                     setTurnoEditando(null);
@@ -3174,8 +3420,12 @@ function App() {
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="btn-guardar">
-                  Guardar
+                <button
+                  type="submit"
+                  className="btn-guardar"
+                  disabled={guardandoEdicionTurno}
+                >
+                  {guardandoEdicionTurno ? 'Guardando...' : 'Guardar'}
                 </button>
               </div>
             </form>
