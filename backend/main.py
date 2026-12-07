@@ -262,11 +262,13 @@ def init_db() -> None:
             if "editado_por_nombre" not in cols:
                 conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
 
-        admin_existe = conn.execute(
+            admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
         ).fetchone()
         if not admin_existe:
-            conn.execute(
+            admin_password = os.getenv("ADMIN_PASSWORD")
+            if admin_password:
+                conn.execute(
                 """
                 INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
                 VALUES (?, ?, ?, 'admin', ?);
@@ -274,7 +276,7 @@ def init_db() -> None:
                 (
                     "Administrador General",
                     "admin@clinica.com",
-                    hash_password("admin123"),
+                    hash_password(admin_password),
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
