@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import './styles.css';
 
 const MEDIOS_PAGO = [
@@ -93,7 +93,11 @@ const SLOTS_TARDE = [
   '18:30',
 ] as const;
 
-const API_BASE = 'https://agenda-consultorio-api-9hcl.onrender.com';
+const RAW_API_URL =
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+    ?.VITE_API_URL || 'https://agenda-consultorio-api-9hcl.onrender.com';
+
+const API_BASE = RAW_API_URL.replace(/\/+$/, '');
 const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
 const INTERVALO_SYNC_HTTP_MS = 10000;
 const STORAGE_RECORDATORIOS_KEY = 'recordatorios_falta_pago_v1';
@@ -104,6 +108,7 @@ type EstadoTurno = (typeof ESTADOS)[number];
 type AvisoAlta = (typeof AVISOS_ALTA)[number];
 type AvisoTurno = (typeof AVISOS_TODOS)[number];
 type RolUsuario = 'admin' | 'recepcion';
+type EstadoAprobacion = 'pendiente' | 'aprobado' | 'rechazado';
 
 interface UsuarioSesion {
   id: number;
@@ -111,6 +116,15 @@ interface UsuarioSesion {
   email: string;
   rol: RolUsuario;
   token: string;
+}
+
+interface UsuarioSistema {
+  id: number;
+  nombre: string;
+  email: string;
+  rol: RolUsuario | string;
+  estado_aprobacion?: EstadoAprobacion;
+  creado_en?: string;
 }
 
 interface FranjaHoraria {
@@ -448,9 +462,14 @@ function App() {
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authAviso, setAuthAviso] = useState<string | null>(null);
   const [cargandoAuth, setCargandoAuth] = useState(false);
 
   const esAdmin = sesion?.rol === 'admin';
+
+  // Gestión de usuarios (exclusiva admin)
+  const [usuariosAdmin, setUsuariosAdmin] = useState<UsuarioSistema[]>([]);
+  const [cargandoUsuariosAdmin, setCargandoUsuariosAdmin] = useState(false);
 
   const [turnos, setTurnos] = useState<Turno[]>([]);
   const [profesionales, setProfesionales] = useState<Profesional[]>([]);
@@ -554,6 +573,7 @@ function App() {
     setSesion(null);
     setTurnos([]);
     setProfesionales([]);
+    setUsuariosAdmin([]);
     setFiltroRecepcionista('TODOS');
     setAuthError(null);
     setMensajeAccion('');
@@ -605,11 +625,41 @@ function App() {
     [sesion?.token, cerrarSesion]
   );
 
+  const obtenerUsuariosAdmin = useCallback(
+    async (tokenOverride?: string, rolOverride?: RolUsuario) => {
+      const token = tokenOverride || sesion?.token;
+      const rolActual = rolOverride || sesion?.rol;
+      if (!token || rolActual !== 'admin') return;
+      setCargandoUsuariosAdmin(true);
+      try {
+        const response = await fetch(`${API_BASE}/admin/usuarios`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (response.status === 401) {
+          cerrarSesion();
+          return;
+        }
+        const data = await response.json().catch(() => []);
+        if (response.ok && Array.isArray(data)) {
+          setUsuariosAdmin(data);
+        }
+      } catch (error) {
+        console.error('Error al cargar usuarios para administración:', error);
+      } finally {
+        setCargandoUsuariosAdmin(false);
+      }
+    },
+    [sesion?.token, sesion?.rol, cerrarSesion]
+  );
+
   useEffect(() => {
     if (!sesion?.token) return;
     obtenerTurnos(sesion.token);
     obtenerProfesionales(sesion.token);
-  }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
+    if (sesion.rol === 'admin') {
+      obtenerUsuariosAdmin(sesion.token, sesion.rol);
+    }
+  }, [sesion?.token, sesion?.rol, obtenerTurnos, obtenerProfesionales, obtenerUsuariosAdmin]);
 
   // Refresco periódico por HTTP sin disparar errores de WebSocket en consola
   useEffect(() => {
@@ -622,13 +672,22 @@ function App() {
     const intervaloSync = window.setInterval(() => {
       obtenerTurnos(sesion.token);
       obtenerProfesionales(sesion.token);
+      if (sesion.rol === 'admin') {
+        obtenerUsuariosAdmin(sesion.token, sesion.rol);
+      }
     }, INTERVALO_SYNC_HTTP_MS);
 
     return () => {
       window.clearInterval(intervaloSync);
       setSyncActiva(false);
     };
-  }, [sesion?.token, obtenerTurnos, obtenerProfesionales]);
+  }, [
+    sesion?.token,
+    sesion?.rol,
+    obtenerTurnos,
+    obtenerProfesionales,
+    obtenerUsuariosAdmin,
+  ]);
 
   useEffect(() => {
     guardarRecordatoriosStorage(registrosRecordatorio);
@@ -655,6 +714,7 @@ function App() {
     e.preventDefault();
     if (cargandoAuth) return;
     setAuthError(null);
+    setAuthAviso(null);
     setCargandoAuth(true);
 
     const url =
@@ -679,7 +739,7 @@ function App() {
       });
       const data = await response.json().catch(() => null);
 
-      if (!response.ok || !data?.access_token) {
+      if (!response.ok) {
         setAuthError(
           formatearErrorApi(
             data?.detail,
@@ -690,9 +750,30 @@ function App() {
         return;
       }
 
+      if (modoAuth === 'register') {
+        setAuthAviso(
+          data?.message ||
+            'Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión.'
+        );
+        setAuthPassword('');
+        setAuthNombre('');
+        setModoAuth('login');
+        setCargandoAuth(false);
+        return;
+      }
+
+      if (!data?.access_token) {
+        setAuthError(
+          data?.message ||
+            'Tu cuenta aún no tiene acceso habilitado. Consultá con el administrador.'
+        );
+        setCargandoAuth(false);
+        return;
+      }
+
       const nuevaSesion: UsuarioSesion = {
         id: data.usuario?.id ?? 0,
-        nombre: data.usuario?.nombre ?? authNombre.trim() ?? usuarioIngresado,
+        nombre: data.usuario?.nombre ?? (authNombre.trim() || usuarioIngresado),
         email: data.usuario?.email ?? usuarioIngresado,
         rol: data.usuario?.rol === 'admin' ? 'admin' : 'recepcion',
         token: data.access_token,
@@ -707,6 +788,63 @@ function App() {
       setAuthError('No se pudo conectar con el servidor.');
     } finally {
       setCargandoAuth(false);
+    }
+  };
+
+  const gestionarUsuarioAdmin = async (
+    userId: number,
+    accion: 'aprobar' | 'rechazar' | 'eliminar'
+  ) => {
+    const claveOp = `${accion}-usuario-${userId}`;
+    if (idsOcupados.has(claveOp)) return;
+
+    setMensajeError(null);
+    setMensajeExito(null);
+
+    const etiquetaAccion =
+      accion === 'aprobar'
+        ? 'Aprobando usuario...'
+        : accion === 'rechazar'
+          ? 'Rechazando usuario...'
+          : 'Eliminando usuario...';
+    marcarOcupado(claveOp, etiquetaAccion);
+
+    const url =
+      accion === 'eliminar'
+        ? `${API_BASE}/admin/usuarios/${userId}`
+        : `${API_BASE}/admin/usuarios/${userId}/${accion}`;
+    const method = accion === 'eliminar' ? 'DELETE' : 'POST';
+
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: { ...authHeaders },
+      });
+      const data = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        setMensajeError(
+          formatearErrorApi(
+            data?.detail,
+            'No se pudo actualizar el estado del usuario.'
+          )
+        );
+        return;
+      }
+
+      setMensajeExito(
+        accion === 'aprobar'
+          ? 'Usuario aprobado. Ya puede iniciar sesión.'
+          : accion === 'rechazar'
+            ? 'Solicitud de usuario rechazada.'
+            : 'Usuario eliminado.'
+      );
+      await obtenerUsuariosAdmin();
+    } catch (error) {
+      console.error('Error al gestionar usuario:', error);
+      setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(claveOp);
     }
   };
 
@@ -1693,6 +1831,11 @@ function App() {
     mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
   }`;
 
+  const pendientesAdminCount = useMemo(
+    () => usuariosAdmin.filter((u) => u.estado_aprobacion === 'pendiente').length,
+    [usuariosAdmin]
+  );
+
   // Pantalla de Login / Registro si no hay sesión iniciada
   if (!sesion) {
     return (
@@ -1702,7 +1845,7 @@ function App() {
             <h2>
               {modoAuth === 'login'
                 ? 'Iniciar sesión en la agenda'
-                : 'Registrar cuenta de recepcionista'}
+                : 'Solicitar acceso a la agenda'}
             </h2>
           </div>
 
@@ -1754,6 +1897,12 @@ function App() {
               />
             </div>
 
+            {authAviso && (
+              <div className="mensaje-exito" role="status">
+                {authAviso}
+              </div>
+            )}
+
             {authError && (
               <div className="mensaje-error" role="alert">
                 {authError}
@@ -1765,7 +1914,7 @@ function App() {
                 ? 'Procesando...'
                 : modoAuth === 'login'
                   ? 'Ingresar'
-                  : 'Registrarse'}
+                  : 'Enviar solicitud'}
             </button>
           </form>
 
@@ -1776,12 +1925,13 @@ function App() {
               disabled={cargandoAuth}
               onClick={() => {
                 setAuthError(null);
+                setAuthAviso(null);
                 setModoAuth(modoAuth === 'login' ? 'register' : 'login');
               }}
             >
               {modoAuth === 'login'
-                ? '¿Sos recepcionista nueva? Registrate acá'
-                : '¿Ya tenés cuenta? Iniciá sesión'}
+                ? '¿No tenés cuenta? Solicitá aprobación'
+                : '¿Ya tenés cuenta aprobada? Iniciá sesión'}
             </button>
           </div>
         </section>
@@ -2039,6 +2189,123 @@ function App() {
             : '+ Cargar un nuevo profesional'}
         </button>
       </div>
+
+      {/* PANEL EXCLUSIVO DE ADMINISTRADOR: APROBACIÓN DE USUARIOS */}
+      {esAdmin && (
+        <section className="seccion-profesionales">
+          <div className="seccion-turnos-header">
+            <h2>
+              Solicitudes de acceso y usuarios{' '}
+              {pendientesAdminCount > 0 && (
+                <span className="contador-turnos">
+                  {pendientesAdminCount} pendiente(s)
+                </span>
+              )}
+            </h2>
+            <button
+              type="button"
+              className="btn-sm btn-secundario"
+              disabled={cargandoUsuariosAdmin || idsOcupados.size > 0}
+              onClick={() => obtenerUsuariosAdmin()}
+            >
+              {cargandoUsuariosAdmin ? 'Actualizando...' : 'Actualizar lista'}
+            </button>
+          </div>
+
+          <div className="tabla-wrapper">
+            <table className="tabla-turnos">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Correo</th>
+                  <th>Rol</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usuariosAdmin.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="celda-vacia-filtro">
+                      {cargandoUsuariosAdmin
+                        ? 'Cargando usuarios...'
+                        : 'No hay usuarios registrados para mostrar.'}
+                    </td>
+                  </tr>
+                ) : (
+                  usuariosAdmin.map((u) => {
+                    const estadoUsr = u.estado_aprobacion || 'aprobado';
+                    const esMiCuenta = u.id === sesion.id;
+                    const ocupadaFilaUsr =
+                      idsOcupados.has(`aprobar-usuario-${u.id}`) ||
+                      idsOcupados.has(`rechazar-usuario-${u.id}`) ||
+                      idsOcupados.has(`eliminar-usuario-${u.id}`);
+
+                    return (
+                      <tr key={u.id}>
+                        <td className="celda-paciente">{u.nombre}</td>
+                        <td>{u.email}</td>
+                        <td>{u.rol}</td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              estadoUsr === 'aprobado'
+                                ? 'estado-pago'
+                                : 'estado-falta-pagar'
+                            }`}
+                          >
+                            {estadoUsr}
+                          </span>
+                        </td>
+                        <td className="celda-acciones">
+                          <div className="celda-acciones-inner">
+                            {estadoUsr !== 'aprobado' && (
+                              <button
+                                type="button"
+                                className="btn-agendar-slot btn-sm"
+                                disabled={ocupadaFilaUsr}
+                                onClick={() => gestionarUsuarioAdmin(u.id, 'aprobar')}
+                              >
+                                {idsOcupados.has(`aprobar-usuario-${u.id}`)
+                                  ? 'Aprobando...'
+                                  : 'Aprobar'}
+                              </button>
+                            )}
+                            {estadoUsr !== 'rechazado' && !esMiCuenta && (
+                              <button
+                                type="button"
+                                className="btn-editar btn-sm"
+                                disabled={ocupadaFilaUsr}
+                                onClick={() => gestionarUsuarioAdmin(u.id, 'rechazar')}
+                              >
+                                {idsOcupados.has(`rechazar-usuario-${u.id}`)
+                                  ? 'Rechazando...'
+                                  : 'Rechazar'}
+                              </button>
+                            )}
+                            {!esMiCuenta && (
+                              <button
+                                type="button"
+                                className="btn-eliminar btn-sm"
+                                disabled={ocupadaFilaUsr}
+                                onClick={() => gestionarUsuarioAdmin(u.id, 'eliminar')}
+                              >
+                                {idsOcupados.has(`eliminar-usuario-${u.id}`)
+                                  ? 'Eliminando...'
+                                  : 'Eliminar'}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* FORMULARIO DESPLEGABLE (SE OCULTA AL GUARDAR O CERRAR) */}
       {mostrarFormProfesional && (
@@ -3398,293 +3665,5 @@ function App() {
     </div>
   );
 }
-
-
-export const API_URL =
-  (import.meta as any).env?.VITE_API_URL?.replace(/\/+$/, "") ||
-  "https://agenda-consultorio-api-9hcl.onrender.com";
-
-export type EstadoAprobacion = "pendiente" | "aprobado" | "rechazado";
-
-export interface UsuarioSistema {
-  id: number;
-  nombre: string;
-  email: string;
-  rol: "admin" | "recepcion" | string;
-  estado_aprobacion?: EstadoAprobacion;
-  creado_en?: string;
-}
-
-interface AuthViewProps {
-  onLoginSuccess: (token: string, usuario: UsuarioSistema) => void;
-}
-
-export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess }) => {
-  const [modo, setModo] = useState<"login" | "register">("login");
-  const [nombre, setNombre] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [cargando, setCargando] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCargando(true);
-    setErrorMsg(null);
-    setInfoMsg(null);
-
-    try {
-      const endpoint = modo === "login" ? "/auth/login" : "/auth/register";
-      const body =
-        modo === "login"
-          ? { email: email.trim(), password }
-          : { nombre: nombre.trim(), email: email.trim(), password };
-
-      const res = await fetch(`${API_URL}${endpoint}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        setErrorMsg(data.detail || "No se pudo completar la operación.");
-        return;
-      }
-
-      if (modo === "register") {
-        setInfoMsg(
-          data.message ||
-            "Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión."
-        );
-        setNombre("");
-        setPassword("");
-        setModo("login");
-        return;
-      }
-
-      if (data.access_token && data.usuario) {
-        localStorage.setItem("token", data.access_token);
-        onLoginSuccess(data.access_token, data.usuario);
-      }
-    } catch {
-      setErrorMsg("No se pudo conectar con el servidor.");
-    } finally {
-      setCargando(false);
-    }
-  };
-
-  return (
-    <div className="auth-card">
-      <h2>{modo === "login" ? "Iniciar sesión" : "Solicitar acceso"}</h2>
-
-      {infoMsg && <div className="alert-info">{infoMsg}</div>}
-      {errorMsg && <div className="alert-error">{errorMsg}</div>}
-
-      <form onSubmit={handleSubmit}>
-        {modo === "register" && (
-          <div>
-            <label>Nombre y apellido</label>
-            <input
-              type="text"
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              required
-              placeholder="Ej: Lucía Gómez"
-            />
-          </div>
-        )}
-
-        <div>
-          <label>Correo electrónico</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            placeholder="usuario@clinica.com"
-          />
-        </div>
-
-        <div>
-          <label>Contraseña</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            placeholder="••••••••"
-          />
-        </div>
-
-        <button type="submit" disabled={cargando}>
-          {cargando
-            ? "Procesando..."
-            : modo === "login"
-            ? "Entrar"
-            : "Enviar solicitud"}
-        </button>
-      </form>
-
-      <button
-        type="button"
-        onClick={() => {
-          setErrorMsg(null);
-          setInfoMsg(null);
-          setModo(modo === "login" ? "register" : "login");
-        }}
-      >
-        {modo === "login"
-          ? "¿No tenés cuenta? Solicitá acceso"
-          : "Ya tengo cuenta aprobada (Iniciar sesión)"}
-      </button>
-    </div>
-  );
-};
-
-interface PanelUsuariosAdminProps {
-  token: string;
-  currentUserId: number;
-}
-
-export const PanelUsuariosAdmin: React.FC<PanelUsuariosAdminProps> = ({
-  token,
-  currentUserId,
-}) => {
-  const [usuarios, setUsuarios] = useState<UsuarioSistema[]>([]);
-  const [cargando, setCargando] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const cargarUsuarios = async () => {
-    setCargando(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`${API_URL}/admin/usuarios`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json().catch(() => []);
-      if (!res.ok) {
-        setErrorMsg(data.detail || "Error al cargar usuarios.");
-        return;
-      }
-      setUsuarios(data);
-    } catch {
-      setErrorMsg("Error de red al obtener usuarios.");
-    } finally {
-      setCargando(false);
-    }
-  };
-
-  useEffect(() => {
-    cargarUsuarios();
-  }, [token]);
-
-  const accionUsuario = async (
-    userId: number,
-    accion: "aprobar" | "rechazar" | "eliminar"
-  ) => {
-    setErrorMsg(null);
-    const url =
-      accion === "eliminar"
-        ? `${API_URL}/admin/usuarios/${userId}`
-        : `${API_URL}/admin/usuarios/${userId}/${accion}`;
-    const method = accion === "eliminar" ? "DELETE" : "POST";
-
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorMsg(data.detail || "No se pudo actualizar el usuario.");
-        return;
-      }
-      await cargarUsuarios();
-    } catch {
-      setErrorMsg("Error de red al actualizar el usuario.");
-    }
-  };
-
-  const pendientes = usuarios.filter((u) => u.estado_aprobacion === "pendiente");
-
-  return (
-    <section className="admin-users-panel">
-      <div className="admin-users-header">
-        <h3>
-          Gestión de usuarios{" "}
-          {pendientes.length > 0 && (
-            <span className="badge-pendiente">
-              {pendientes.length} pendiente(s)
-            </span>
-          )}
-        </h3>
-        <button type="button" onClick={cargarUsuarios} disabled={cargando}>
-          {cargando ? "Actualizando..." : "Actualizar"}
-        </button>
-      </div>
-
-      {errorMsg && <div className="alert-error">{errorMsg}</div>}
-
-      <div className="table-responsive">
-        <table>
-          <thead>
-            <tr>
-              <th>Nombre</th>
-              <th>Correo</th>
-              <th>Rol</th>
-              <th>Estado</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            {usuarios.map((u) => {
-              const estado = u.estado_aprobacion || "aprobado";
-              const esPropio = u.id === currentUserId;
-              return (
-                <tr key={u.id}>
-                  <td>{u.nombre}</td>
-                  <td>{u.email}</td>
-                  <td>{u.rol}</td>
-                  <td>
-                    <strong>{estado}</strong>
-                  </td>
-                  <td className="acciones-cell">
-                    {estado !== "aprobado" && (
-                      <button
-                        type="button"
-                        onClick={() => accionUsuario(u.id, "aprobar")}
-                      >
-                        Aprobar
-                      </button>
-                    )}
-                    {estado !== "rechazado" && !esPropio && (
-                      <button
-                        type="button"
-                        onClick={() => accionUsuario(u.id, "rechazar")}
-                      >
-                        Rechazar
-                      </button>
-                    )}
-                    {!esPropio && (
-                      <button
-                        type="button"
-                        onClick={() => accionUsuario(u.id, "eliminar")}
-                      >
-                        Eliminar
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-};
 
 export default App;
