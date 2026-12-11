@@ -3399,4 +3399,292 @@ function App() {
   );
 }
 
+
+export const API_URL =
+  (import.meta as any).env?.VITE_API_URL?.replace(/\/+$/, "") ||
+  "https://agenda-consultorio-api-9hcl.onrender.com";
+
+export type EstadoAprobacion = "pendiente" | "aprobado" | "rechazado";
+
+export interface UsuarioSistema {
+  id: number;
+  nombre: string;
+  email: string;
+  rol: "admin" | "recepcion" | string;
+  estado_aprobacion?: EstadoAprobacion;
+  creado_en?: string;
+}
+
+interface AuthViewProps {
+  onLoginSuccess: (token: string, usuario: UsuarioSistema) => void;
+}
+
+export const AuthView: React.FC<AuthViewProps> = ({ onLoginSuccess }) => {
+  const [modo, setModo] = useState<"login" | "register">("login");
+  const [nombre, setNombre] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCargando(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    try {
+      const endpoint = modo === "login" ? "/auth/login" : "/auth/register";
+      const body =
+        modo === "login"
+          ? { email: email.trim(), password }
+          : { nombre: nombre.trim(), email: email.trim(), password };
+
+      const res = await fetch(`${API_URL}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setErrorMsg(data.detail || "No se pudo completar la operación.");
+        return;
+      }
+
+      if (modo === "register") {
+        setInfoMsg(
+          data.message ||
+            "Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión."
+        );
+        setNombre("");
+        setPassword("");
+        setModo("login");
+        return;
+      }
+
+      if (data.access_token && data.usuario) {
+        localStorage.setItem("token", data.access_token);
+        onLoginSuccess(data.access_token, data.usuario);
+      }
+    } catch {
+      setErrorMsg("No se pudo conectar con el servidor.");
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  return (
+    <div className="auth-card">
+      <h2>{modo === "login" ? "Iniciar sesión" : "Solicitar acceso"}</h2>
+
+      {infoMsg && <div className="alert-info">{infoMsg}</div>}
+      {errorMsg && <div className="alert-error">{errorMsg}</div>}
+
+      <form onSubmit={handleSubmit}>
+        {modo === "register" && (
+          <div>
+            <label>Nombre y apellido</label>
+            <input
+              type="text"
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              required
+              placeholder="Ej: Lucía Gómez"
+            />
+          </div>
+        )}
+
+        <div>
+          <label>Correo electrónico</label>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            placeholder="usuario@clinica.com"
+          />
+        </div>
+
+        <div>
+          <label>Contraseña</label>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            placeholder="••••••••"
+          />
+        </div>
+
+        <button type="submit" disabled={cargando}>
+          {cargando
+            ? "Procesando..."
+            : modo === "login"
+            ? "Entrar"
+            : "Enviar solicitud"}
+        </button>
+      </form>
+
+      <button
+        type="button"
+        onClick={() => {
+          setErrorMsg(null);
+          setInfoMsg(null);
+          setModo(modo === "login" ? "register" : "login");
+        }}
+      >
+        {modo === "login"
+          ? "¿No tenés cuenta? Solicitá acceso"
+          : "Ya tengo cuenta aprobada (Iniciar sesión)"}
+      </button>
+    </div>
+  );
+};
+
+interface PanelUsuariosAdminProps {
+  token: string;
+  currentUserId: number;
+}
+
+export const PanelUsuariosAdmin: React.FC<PanelUsuariosAdminProps> = ({
+  token,
+  currentUserId,
+}) => {
+  const [usuarios, setUsuarios] = useState<UsuarioSistema[]>([]);
+  const [cargando, setCargando] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const cargarUsuarios = async () => {
+    setCargando(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${API_URL}/admin/usuarios`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => []);
+      if (!res.ok) {
+        setErrorMsg(data.detail || "Error al cargar usuarios.");
+        return;
+      }
+      setUsuarios(data);
+    } catch {
+      setErrorMsg("Error de red al obtener usuarios.");
+    } finally {
+      setCargando(false);
+    }
+  };
+
+  useEffect(() => {
+    cargarUsuarios();
+  }, [token]);
+
+  const accionUsuario = async (
+    userId: number,
+    accion: "aprobar" | "rechazar" | "eliminar"
+  ) => {
+    setErrorMsg(null);
+    const url =
+      accion === "eliminar"
+        ? `${API_URL}/admin/usuarios/${userId}`
+        : `${API_URL}/admin/usuarios/${userId}/${accion}`;
+    const method = accion === "eliminar" ? "DELETE" : "POST";
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(data.detail || "No se pudo actualizar el usuario.");
+        return;
+      }
+      await cargarUsuarios();
+    } catch {
+      setErrorMsg("Error de red al actualizar el usuario.");
+    }
+  };
+
+  const pendientes = usuarios.filter((u) => u.estado_aprobacion === "pendiente");
+
+  return (
+    <section className="admin-users-panel">
+      <div className="admin-users-header">
+        <h3>
+          Gestión de usuarios{" "}
+          {pendientes.length > 0 && (
+            <span className="badge-pendiente">
+              {pendientes.length} pendiente(s)
+            </span>
+          )}
+        </h3>
+        <button type="button" onClick={cargarUsuarios} disabled={cargando}>
+          {cargando ? "Actualizando..." : "Actualizar"}
+        </button>
+      </div>
+
+      {errorMsg && <div className="alert-error">{errorMsg}</div>}
+
+      <div className="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Nombre</th>
+              <th>Correo</th>
+              <th>Rol</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usuarios.map((u) => {
+              const estado = u.estado_aprobacion || "aprobado";
+              const esPropio = u.id === currentUserId;
+              return (
+                <tr key={u.id}>
+                  <td>{u.nombre}</td>
+                  <td>{u.email}</td>
+                  <td>{u.rol}</td>
+                  <td>
+                    <strong>{estado}</strong>
+                  </td>
+                  <td className="acciones-cell">
+                    {estado !== "aprobado" && (
+                      <button
+                        type="button"
+                        onClick={() => accionUsuario(u.id, "aprobar")}
+                      >
+                        Aprobar
+                      </button>
+                    )}
+                    {estado !== "rechazado" && !esPropio && (
+                      <button
+                        type="button"
+                        onClick={() => accionUsuario(u.id, "rechazar")}
+                      >
+                        Rechazar
+                      </button>
+                    )}
+                    {!esPropio && (
+                      <button
+                        type="button"
+                        onClick={() => accionUsuario(u.id, "eliminar")}
+                      >
+                        Eliminar
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+};
+
 export default App;

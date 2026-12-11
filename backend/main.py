@@ -63,6 +63,7 @@ AVISOS_VALIDOS = {
     "Reagendar",
 }
 ROLES_VALIDOS = {"admin", "recepcion"}
+ESTADOS_APROBACION_VALIDOS = {"pendiente", "aprobado", "rechazado"}
 
 
 def _normalizar_pg_url(url: str) -> str:
@@ -203,6 +204,7 @@ def init_db() -> None:
                 email TEXT NOT NULL UNIQUE,
                 password_hash TEXT NOT NULL,
                 rol TEXT NOT NULL DEFAULT 'recepcion',
+                estado_aprobacion TEXT NOT NULL DEFAULT 'pendiente',
                 creado_en TEXT NOT NULL
             );
             """
@@ -249,7 +251,20 @@ def init_db() -> None:
             """
         )
 
-        if not USE_POSTGRES:
+        if USE_POSTGRES:
+            conn.execute(
+                """
+                ALTER TABLE usuarios
+                ADD COLUMN IF NOT EXISTS estado_aprobacion TEXT NOT NULL DEFAULT 'aprobado';
+                """
+            )
+        else:
+            u_cols = {row["name"] for row in conn.execute("PRAGMA table_info(usuarios);").fetchall()}
+            if "estado_aprobacion" not in u_cols:
+                conn.execute(
+                    "ALTER TABLE usuarios ADD COLUMN estado_aprobacion TEXT NOT NULL DEFAULT 'aprobado';"
+                )
+
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(turnos);").fetchall()}
             if "creado_por_id" not in cols:
                 conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;")
@@ -270,8 +285,8 @@ def init_db() -> None:
             if admin_password:
                 conn.execute(
                     """
-                    INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
-                    VALUES (?, ?, ?, 'admin', ?);
+                    INSERT INTO usuarios (nombre, email, password_hash, rol, estado_aprobacion, creado_en)
+                    VALUES (?, ?, ?, 'admin', 'aprobado', ?);
                     """,
                     (
                         "Administrador General",
@@ -404,7 +419,7 @@ class TurnoUpdate(TurnoIn):
     pass
 
 
-# --- Dependencia de autenticación ---
+# --- Dependencias de autenticación y rol ---
 def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(
@@ -420,7 +435,7 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dic
         )
     with get_conn() as conn:
         user = conn.execute(
-            "SELECT id, nombre, email, rol, creado_en FROM usuarios WHERE id = ?;",
+            "SELECT id, nombre, email, rol, estado_aprobacion, creado_en FROM usuarios WHERE id = ?;",
             (decoded["user_id"],),
         ).fetchone()
     if not user:
@@ -428,7 +443,21 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> Dic
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="El usuario asociado a la sesión no existe.",
         )
+    if user.get("estado_aprobacion") != "aprobado":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tu cuenta no está aprobada para acceder al sistema.",
+        )
     return dict(user)
+
+
+def require_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    if current_user.get("rol") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo el administrador puede gestionar usuarios.",
+        )
+    return current_user
 
 
 def row_to_profesional(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -494,10 +523,9 @@ def register(data: RegisterRequest) -> Dict[str, Any]:
             status_code=400, detail="La contraseña debe tener al menos 4 caracteres."
         )
 
-    rol_solicitado = (data.rol or "recepcion").strip().lower()
-    if rol_solicitado not in ROLES_VALIDOS:
-        rol_solicitado = "recepcion"
-    rol_final = "recepcion" if rol_solicitado != "admin" else "recepcion"
+    # Todo registro nuevo entra como 'recepcion' y 'pendiente' de aprobación del admin
+    rol_final = "recepcion"
+    estado_final = "pendiente"
 
     with get_conn() as conn:
         existente = conn.execute(
@@ -511,10 +539,17 @@ def register(data: RegisterRequest) -> Dict[str, Any]:
         ahora_iso = datetime.now(timezone.utc).isoformat()
         cur = conn.execute(
             """
-            INSERT INTO usuarios (nombre, email, password_hash, rol, creado_en)
-            VALUES (?, ?, ?, ?, ?);
+            INSERT INTO usuarios (nombre, email, password_hash, rol, estado_aprobacion, creado_en)
+            VALUES (?, ?, ?, ?, ?, ?);
             """,
-            (nombre_limpio, email_limpio, hash_password(data.password), rol_final, ahora_iso),
+            (
+                nombre_limpio,
+                email_limpio,
+                hash_password(data.password),
+                rol_final,
+                estado_final,
+                ahora_iso,
+            ),
         )
         conn.commit()
         user_id = cur.lastrowid
@@ -524,9 +559,13 @@ def register(data: RegisterRequest) -> Dict[str, Any]:
         "nombre": nombre_limpio,
         "email": email_limpio,
         "rol": rol_final,
+        "estado_aprobacion": estado_final,
     }
-    token = create_token(user_id, rol_final)
-    return {"access_token": token, "token_type": "bearer", "usuario": usuario}
+    return {
+        "pendiente_aprobacion": True,
+        "message": "Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión.",
+        "usuario": usuario,
+    }
 
 
 @app.post("/auth/login")
@@ -542,13 +581,17 @@ def login(data: LoginRequest) -> Dict[str, Any]:
         with get_conn() as conn:
             if "@" in identificador:
                 row = conn.execute(
-                    "SELECT id, nombre, email, password_hash, rol FROM usuarios WHERE LOWER(email) = ?;",
+                    """
+                    SELECT id, nombre, email, password_hash, rol, estado_aprobacion
+                    FROM usuarios
+                    WHERE LOWER(email) = ?;
+                    """,
                     (identificador,),
                 ).fetchone()
             else:
                 row = conn.execute(
                     """
-                    SELECT id, nombre, email, password_hash, rol
+                    SELECT id, nombre, email, password_hash, rol, estado_aprobacion
                     FROM usuarios
                     WHERE LOWER(email) LIKE ? OR LOWER(nombre) = ?
                     LIMIT 1;
@@ -569,11 +612,24 @@ def login(data: LoginRequest) -> Dict[str, Any]:
             detail="Usuario/correo o contraseña incorrectos.",
         )
 
+    estado_aprob = row.get("estado_aprobacion") or "aprobado"
+    if estado_aprob == "pendiente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tu cuenta está pendiente de aprobación por el administrador.",
+        )
+    if estado_aprob == "rechazado":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tu solicitud de acceso fue rechazada por el administrador.",
+        )
+
     usuario = {
         "id": row["id"],
         "nombre": row["nombre"],
         "email": row["email"],
         "rol": row["rol"],
+        "estado_aprobacion": estado_aprob,
     }
     token = create_token(row["id"], row["rol"])
     return {"access_token": token, "token_type": "bearer", "usuario": usuario}
@@ -582,6 +638,82 @@ def login(data: LoginRequest) -> Dict[str, Any]:
 @app.get("/auth/me")
 def me(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
     return {"usuario": current_user}
+
+
+# --- Rutas Admin: Gestión de Usuarios ---
+@app.get("/admin/usuarios")
+def listar_usuarios_admin(_: Dict[str, Any] = Depends(require_admin)) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, nombre, email, rol, estado_aprobacion, creado_en
+            FROM usuarios
+            ORDER BY
+                CASE estado_aprobacion
+                    WHEN 'pendiente' THEN 1
+                    WHEN 'rechazado' THEN 2
+                    ELSE 3
+                END,
+                id DESC;
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/admin/usuarios/{user_id}/aprobar")
+def aprobar_usuario(
+    user_id: int, _: Dict[str, Any] = Depends(require_admin)
+) -> Dict[str, Any]:
+    with get_conn() as conn:
+        existe = conn.execute("SELECT id FROM usuarios WHERE id = ?;", (user_id,)).fetchone()
+        if not existe:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+        conn.execute(
+            "UPDATE usuarios SET estado_aprobacion = 'aprobado' WHERE id = ?;",
+            (user_id,),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, nombre, email, rol, estado_aprobacion, creado_en FROM usuarios WHERE id = ?;",
+            (user_id,),
+        ).fetchone()
+    return {"status": "ok", "usuario": dict(row)}
+
+
+@app.post("/admin/usuarios/{user_id}/rechazar")
+def rechazar_usuario(
+    user_id: int, admin_user: Dict[str, Any] = Depends(require_admin)
+) -> Dict[str, Any]:
+    if admin_user["id"] == user_id:
+        raise HTTPException(status_code=400, detail="No podés rechazar tu propia cuenta.")
+    with get_conn() as conn:
+        existe = conn.execute("SELECT id FROM usuarios WHERE id = ?;", (user_id,)).fetchone()
+        if not existe:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+        conn.execute(
+            "UPDATE usuarios SET estado_aprobacion = 'rechazado' WHERE id = ?;",
+            (user_id,),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, nombre, email, rol, estado_aprobacion, creado_en FROM usuarios WHERE id = ?;",
+            (user_id,),
+        ).fetchone()
+    return {"status": "ok", "usuario": dict(row)}
+
+
+@app.delete("/admin/usuarios/{user_id}")
+def eliminar_usuario(
+    user_id: int, admin_user: Dict[str, Any] = Depends(require_admin)
+) -> Dict[str, str]:
+    if admin_user["id"] == user_id:
+        raise HTTPException(status_code=400, detail="No podés eliminar tu propia cuenta.")
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM usuarios WHERE id = ?;", (user_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+    return {"status": "ok"}
 
 
 # --- Rutas Profesionales ---
