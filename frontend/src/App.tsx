@@ -2915,7 +2915,7 @@ function App() {
             </div>
 
             <div className="campo">
-              <label htmlFor="direccionObraSocial">Dirección de la obra social</label>
+              <label htmlFor="direccionObraSocial">Dirección</label>
               <input
                 id="direccionObraSocial"
                 type="text"
