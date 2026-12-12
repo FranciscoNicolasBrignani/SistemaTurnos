@@ -36,7 +36,6 @@ const AVISOS_TODOS = [
   'Reagendado',
   'Confirmo',
   'Falto',
-  'Cancelo a última hora',
   'Reagendar',
 ] as const;
 
@@ -151,10 +150,13 @@ interface Turno {
   aviso: AvisoTurno;
   observaciones?: string;
   dni?: string;
+  fecha_nacimiento?: string;
+  edad?: number | null;
   tiene_obra_social?: boolean;
   obra_social?: string | null;
   plan?: string | null;
   nro_afiliado?: string | null;
+  direccion_obra_social?: string | null;
   creado_por_id?: number | null;
   creado_por_nombre?: string | null;
   creado_en?: string | null;
@@ -285,6 +287,22 @@ const formatearFecha = (fechaISO: string): string => {
   if (partes.length !== 3) return fechaISO;
   const [anio, mes, dia] = partes;
   return `${dia}/${mes}/${anio}`;
+};
+
+const calcularEdad = (fechaNac?: string): number | null => {
+  if (!fechaNac) return null;
+  const partes = fechaNac.split('-').map(Number);
+  if (partes.length !== 3) return null;
+  const [anio, mes, dia] = partes;
+  if (!anio || !mes || !dia) return null;
+
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - anio;
+  const mesDif = hoy.getMonth() + 1 - mes;
+  if (mesDif < 0 || (mesDif === 0 && hoy.getDate() < dia)) {
+    edad--;
+  }
+  return edad >= 0 ? edad : null;
 };
 
 const formatearMoneda = (monto: number): string => {
@@ -501,10 +519,17 @@ function App() {
   const [fecha, setFecha] = useState<string>(hoyISO);
   const [hora, setHora] = useState<string>('09:00');
   const [dni, setDni] = useState('');
+  const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [tieneObraSocial, setTieneObraSocial] = useState(false);
   const [obraSocial, setObraSocial] = useState('');
   const [plan, setPlan] = useState('');
   const [nroAfiliado, setNroAfiliado] = useState('');
+  const [direccionObraSocial, setDireccionObraSocial] = useState('');
+
+  const edadCalculadaNuevo = useMemo(
+    () => calcularEdad(fechaNacimiento),
+    [fechaNacimiento]
+  );
 
   // Apartado de carga / edición de profesional (oculto por defecto)
   const [mostrarFormProfesional, setMostrarFormProfesional] = useState(false);
@@ -900,10 +925,15 @@ function App() {
     marcarOcupado(clavePago, `Marcando turno de ${turno.nombre} como pagado...`);
 
     const tieneOS = Boolean(turno.tiene_obra_social);
+    const fechaNacActual = turno.fecha_nacimiento || '';
+    const edadActual = calcularEdad(fechaNacActual) ?? turno.edad ?? null;
+
     const payload = {
       nombre: turno.nombre,
       telefono: turno.telefono,
       dni: turno.dni || '',
+      fecha_nacimiento: fechaNacActual,
+      edad: edadActual,
       fecha: turno.fecha,
       hora: turno.hora,
       duracion_minutos: turno.duracion_minutos || 30,
@@ -918,6 +948,9 @@ function App() {
       obra_social: tieneOS ? turno.obra_social?.trim() || null : null,
       plan: tieneOS ? turno.plan?.trim() || null : null,
       nro_afiliado: tieneOS ? turno.nro_afiliado?.trim() || null : null,
+      direccion_obra_social: tieneOS
+        ? turno.direccion_obra_social?.trim() || null
+        : null,
       observaciones: turno.observaciones || '',
     };
 
@@ -1520,10 +1553,15 @@ function App() {
     marcarOcupado(claveEditar, 'Guardando cambios del turno...');
 
     const tieneOS = Boolean(turnoEditando.tiene_obra_social);
+    const fechaNacEdit = (turnoEditando.fecha_nacimiento || '').trim();
+    const edadEdit = calcularEdad(fechaNacEdit) ?? turnoEditando.edad ?? null;
+
     const turnoActualizado = {
       nombre: turnoEditando.nombre,
       telefono: turnoEditando.telefono,
       dni: turnoEditando.dni || '',
+      fecha_nacimiento: fechaNacEdit,
+      edad: edadEdit,
       fecha: turnoEditando.fecha,
       hora: turnoEditando.hora,
       duracion_minutos: dur,
@@ -1538,6 +1576,9 @@ function App() {
       obra_social: tieneOS ? turnoEditando.obra_social?.trim() || null : null,
       plan: tieneOS ? turnoEditando.plan?.trim() || null : null,
       nro_afiliado: tieneOS ? turnoEditando.nro_afiliado?.trim() || null : null,
+      direccion_obra_social: tieneOS
+        ? turnoEditando.direccion_obra_social?.trim() || null
+        : null,
       observaciones: turnoEditando.observaciones || '',
     };
 
@@ -1583,6 +1624,9 @@ function App() {
     setTurnoEditando({
       ...turno,
       duracion_minutos: turno.duracion_minutos || 30,
+      fecha_nacimiento: turno.fecha_nacimiento || '',
+      edad: calcularEdad(turno.fecha_nacimiento) ?? turno.edad ?? null,
+      direccion_obra_social: turno.direccion_obra_social || '',
       observaciones: turno.observaciones || '',
     });
     setModalAbierto(true);
@@ -1646,10 +1690,15 @@ function App() {
       aviso,
       observaciones: observaciones.trim(),
       dni,
+      fecha_nacimiento: fechaNacimiento,
+      edad: edadCalculadaNuevo,
       tiene_obra_social: tieneObraSocial,
       obra_social: tieneObraSocial ? obraSocial.trim() || null : null,
       plan: tieneObraSocial ? plan.trim() || null : null,
       nro_afiliado: tieneObraSocial ? nroAfiliado.trim() || null : null,
+      direccion_obra_social: tieneObraSocial
+        ? direccionObraSocial.trim() || null
+        : null,
       creado_por_id: sesion?.id ?? null,
       creado_por_nombre: sesion?.nombre ?? null,
     };
@@ -1698,10 +1747,12 @@ function App() {
         setMensajeError(null);
         setMensajeExito('Turno agendado correctamente.');
         setDni('');
+        setFechaNacimiento('');
         setTieneObraSocial(false);
         setObraSocial('');
         setPlan('');
         setNroAfiliado('');
+        setDireccionObraSocial('');
       } else {
         const errData = await response.json().catch(() => null);
         setMensajeError(
@@ -2776,6 +2827,30 @@ function App() {
           />
         </div>
 
+        <div className="campo">
+          <label htmlFor="fechaNacimiento">Fecha de nacimiento del cliente</label>
+          <input
+            id="fechaNacimiento"
+            type="date"
+            max={hoyISO}
+            value={fechaNacimiento}
+            disabled={guardandoTurnoNuevo}
+            onChange={(e) => setFechaNacimiento(e.target.value)}
+          />
+        </div>
+
+        <div className="campo">
+          <label htmlFor="edadCliente">Edad del cliente</label>
+          <input
+            id="edadCliente"
+            type="text"
+            readOnly
+            value={
+              edadCalculadaNuevo !== null ? `${edadCalculadaNuevo} años` : '-'
+            }
+          />
+        </div>
+
         <div className="campo campo-checkbox">
           <label htmlFor="tieneObraSocial">
             <input
@@ -2790,6 +2865,7 @@ function App() {
                   setObraSocial('');
                   setPlan('');
                   setNroAfiliado('');
+                  setDireccionObraSocial('');
                 }
               }}
             />
@@ -2835,6 +2911,18 @@ function App() {
                 disabled={guardandoTurnoNuevo}
                 onChange={(e) => setNroAfiliado(e.target.value)}
                 required
+              />
+            </div>
+
+            <div className="campo">
+              <label htmlFor="direccionObraSocial">Dirección de la obra social</label>
+              <input
+                id="direccionObraSocial"
+                type="text"
+                placeholder="Ej: Av. Colón 2450, piso 2"
+                value={direccionObraSocial}
+                disabled={guardandoTurnoNuevo}
+                onChange={(e) => setDireccionObraSocial(e.target.value)}
               />
             </div>
           </>
@@ -3274,6 +3362,25 @@ function App() {
                 <span>{turnoViendoDetalle.dni?.trim() || '-'}</span>
               </div>
               <div className="detalle-turno-item">
+                <strong>Fecha de nacimiento:</strong>
+                <span>
+                  {turnoViendoDetalle.fecha_nacimiento
+                    ? formatearFecha(turnoViendoDetalle.fecha_nacimiento)
+                    : '-'}
+                </span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Edad del cliente:</strong>
+                <span>
+                  {(() => {
+                    const ed =
+                      calcularEdad(turnoViendoDetalle.fecha_nacimiento) ??
+                      turnoViendoDetalle.edad;
+                    return ed !== null && ed !== undefined ? `${ed} años` : '-';
+                  })()}
+                </span>
+              </div>
+              <div className="detalle-turno-item">
                 <strong>Obra social:</strong>
                 <span>{turnoViendoDetalle.tiene_obra_social ? 'Sí' : 'No'}</span>
               </div>
@@ -3290,6 +3397,12 @@ function App() {
                   <div className="detalle-turno-item">
                     <strong>N° de afiliado:</strong>
                     <span>{turnoViendoDetalle.nro_afiliado?.trim() || '-'}</span>
+                  </div>
+                  <div className="detalle-turno-item">
+                    <strong>Dirección de la obra social:</strong>
+                    <span>
+                      {turnoViendoDetalle.direccion_obra_social?.trim() || '-'}
+                    </span>
                   </div>
                 </>
               )}
@@ -3352,6 +3465,36 @@ function App() {
                   onChange={(e) =>
                     setTurnoEditando({ ...turnoEditando, dni: e.target.value })
                   }
+                />
+              </div>
+              <div className="modal-campo">
+                <label>Fecha de nacimiento del cliente</label>
+                <input
+                  type="date"
+                  max={hoyISO}
+                  value={turnoEditando.fecha_nacimiento || ''}
+                  disabled={guardandoEdicionTurno}
+                  onChange={(e) => {
+                    const fNac = e.target.value;
+                    setTurnoEditando({
+                      ...turnoEditando,
+                      fecha_nacimiento: fNac,
+                      edad: calcularEdad(fNac),
+                    });
+                  }}
+                />
+              </div>
+              <div className="modal-campo">
+                <label>Edad del cliente</label>
+                <input
+                  type="text"
+                  readOnly
+                  value={(() => {
+                    const ed =
+                      calcularEdad(turnoEditando.fecha_nacimiento) ??
+                      turnoEditando.edad;
+                    return ed !== null && ed !== undefined ? `${ed} años` : '-';
+                  })()}
                 />
               </div>
               <div className="modal-campo">
@@ -3559,6 +3702,9 @@ function App() {
                         obra_social: checked ? turnoEditando.obra_social ?? '' : null,
                         plan: checked ? turnoEditando.plan ?? '' : null,
                         nro_afiliado: checked ? turnoEditando.nro_afiliado ?? '' : null,
+                        direccion_obra_social: checked
+                          ? turnoEditando.direccion_obra_social ?? ''
+                          : null,
                       });
                     }}
                   />
@@ -3610,6 +3756,21 @@ function App() {
                         setTurnoEditando({
                           ...turnoEditando,
                           nro_afiliado: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="modal-campo">
+                    <label>Dirección de la obra social</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: Av. Colón 2450, piso 2"
+                      value={turnoEditando.direccion_obra_social || ''}
+                      disabled={guardandoEdicionTurno}
+                      onChange={(e) =>
+                        setTurnoEditando({
+                          ...turnoEditando,
+                          direccion_obra_social: e.target.value,
                         })
                       }
                     />

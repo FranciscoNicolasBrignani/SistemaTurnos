@@ -60,7 +60,6 @@ AVISOS_VALIDOS = {
     "Reagendado",
     "Confirmo",
     "Falto",
-    "Cancelo a última hora",
     "Reagendar",
 }
 ROLES_VALIDOS = {"admin", "recepcion"}
@@ -79,6 +78,21 @@ def _adaptar_sql(sql: str) -> str:
     if not USE_POSTGRES:
         return sql
     return sql.replace("?", "%s")
+
+
+def calcular_edad_desde_fecha_nac(fecha_nac: Optional[str]) -> Optional[int]:
+    if not fecha_nac:
+        return None
+    try:
+        partes = fecha_nac.strip().split("-")
+        if len(partes) != 3:
+            return None
+        anio, mes, dia = int(partes[0]), int(partes[1]), int(partes[2])
+        hoy = datetime.now(timezone.utc).date()
+        edad = hoy.year - anio - ((hoy.month, hoy.day) < (mes, dia))
+        return max(0, edad)
+    except Exception:
+        return None
 
 
 class DbCursorAdapter:
@@ -240,10 +254,13 @@ def init_db() -> None:
                 aviso TEXT NOT NULL DEFAULT 'Por confirmar',
                 observaciones TEXT NOT NULL DEFAULT '',
                 dni TEXT NOT NULL DEFAULT '',
+                fecha_nacimiento TEXT NOT NULL DEFAULT '',
+                edad INTEGER,
                 tiene_obra_social INTEGER NOT NULL DEFAULT 0,
                 obra_social TEXT,
                 plan TEXT,
                 nro_afiliado TEXT,
+                direccion_obra_social TEXT,
                 creado_por_id INTEGER,
                 creado_por_nombre TEXT,
                 creado_en TEXT NOT NULL,
@@ -257,6 +274,12 @@ def init_db() -> None:
                 """
                 ALTER TABLE usuarios
                 ADD COLUMN IF NOT EXISTS estado_aprobacion TEXT NOT NULL DEFAULT 'aprobado';
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS fecha_nacimiento TEXT NOT NULL DEFAULT '';
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS edad INTEGER;
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS direccion_obra_social TEXT;
                 """
             )
         else:
@@ -277,6 +300,14 @@ def init_db() -> None:
                 )
             if "editado_por_nombre" not in cols:
                 conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
+            if "fecha_nacimiento" not in cols:
+                conn.execute(
+                    "ALTER TABLE turnos ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT '';"
+                )
+            if "edad" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN edad INTEGER;")
+            if "direccion_obra_social" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN direccion_obra_social TEXT;")
 
         admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
@@ -408,10 +439,13 @@ class TurnoIn(BaseModel):
     aviso: str = "Por confirmar"
     observaciones: str = ""
     dni: str = ""
+    fecha_nacimiento: str = ""
+    edad: Optional[int] = None
     tiene_obra_social: bool = False
     obra_social: Optional[str] = None
     plan: Optional[str] = None
     nro_afiliado: Optional[str] = None
+    direccion_obra_social: Optional[str] = None
     creado_por_id: Optional[int] = None
     creado_por_nombre: Optional[str] = None
 
@@ -481,6 +515,11 @@ def row_to_profesional(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
+    fecha_nac = row.get("fecha_nacimiento") or ""
+    edad_calc = calcular_edad_desde_fecha_nac(fecha_nac)
+    if edad_calc is None:
+        edad_calc = row.get("edad")
+
     item: Dict[str, Any] = {
         "id": row["id"],
         "nombre": row["nombre"],
@@ -497,10 +536,13 @@ def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
         "aviso": row["aviso"],
         "observaciones": row["observaciones"] or "",
         "dni": row["dni"] or "",
+        "fecha_nacimiento": fecha_nac,
+        "edad": edad_calc,
         "tiene_obra_social": bool(row["tiene_obra_social"]),
         "obra_social": row["obra_social"],
         "plan": row["plan"],
         "nro_afiliado": row["nro_afiliado"],
+        "direccion_obra_social": row.get("direccion_obra_social"),
         "creado_en": row["creado_en"],
     }
     if es_admin:
@@ -524,7 +566,6 @@ def register(data: RegisterRequest) -> Dict[str, Any]:
             status_code=400, detail="La contraseña debe tener al menos 4 caracteres."
         )
 
-    # Todo registro nuevo entra como 'recepcion' y 'pendiente' de aprobación del admin
     rol_final = "recepcion"
     estado_final = "pendiente"
 
@@ -831,16 +872,28 @@ async def crear_turno(
     creado_por_id = current_user["id"]
     creado_por_nombre = current_user["nombre"]
 
+    fecha_nac_limpia = (payload.fecha_nacimiento or "").strip()
+    edad_final = calcular_edad_desde_fecha_nac(fecha_nac_limpia)
+    if edad_final is None:
+        edad_final = payload.edad
+
+    dir_os = (
+        (payload.direccion_obra_social or "").strip() or None
+        if payload.tiene_obra_social
+        else None
+    )
+
     with get_conn() as conn:
         cur = conn.execute(
             """
             INSERT INTO turnos (
                 nombre, telefono, fecha, hora, duracion_minutos, profesional,
                 prestacion, valor, pago_profesional, medio_pago, estado, aviso,
-                observaciones, dni, tiene_obra_social, obra_social, plan, nro_afiliado,
+                observaciones, dni, fecha_nacimiento, edad,
+                tiene_obra_social, obra_social, plan, nro_afiliado, direccion_obra_social,
                 creado_por_id, creado_por_nombre, creado_en, editado_por_nombre
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);
             """,
             (
                 payload.nombre.strip(),
@@ -857,10 +910,13 @@ async def crear_turno(
                 payload.aviso,
                 payload.observaciones or "",
                 payload.dni.strip(),
+                fecha_nac_limpia,
+                edad_final,
                 1 if payload.tiene_obra_social else 0,
                 payload.obra_social,
                 payload.plan,
                 payload.nro_afiliado,
+                dir_os,
                 creado_por_id,
                 creado_por_nombre,
                 ahora_iso,
@@ -888,13 +944,26 @@ async def actualizar_turno(
         creado_por_id = existente["creado_por_id"]
         creado_por_nombre = existente["creado_por_nombre"] or current_user["nombre"]
 
+        fecha_nac_limpia = (payload.fecha_nacimiento or "").strip()
+        edad_final = calcular_edad_desde_fecha_nac(fecha_nac_limpia)
+        if edad_final is None:
+            edad_final = payload.edad
+
+        dir_os = (
+            (payload.direccion_obra_social or "").strip() or None
+            if payload.tiene_obra_social
+            else None
+        )
+
         conn.execute(
             """
             UPDATE turnos
             SET nombre = ?, telefono = ?, fecha = ?, hora = ?, duracion_minutos = ?,
                 profesional = ?, prestacion = ?, valor = ?, pago_profesional = ?,
                 medio_pago = ?, estado = ?, aviso = ?, observaciones = ?, dni = ?,
+                fecha_nacimiento = ?, edad = ?,
                 tiene_obra_social = ?, obra_social = ?, plan = ?, nro_afiliado = ?,
+                direccion_obra_social = ?,
                 creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?
             WHERE id = ?;
             """,
@@ -913,10 +982,13 @@ async def actualizar_turno(
                 payload.aviso,
                 payload.observaciones or "",
                 payload.dni.strip(),
+                fecha_nac_limpia,
+                edad_final,
                 1 if payload.tiene_obra_social else 0,
                 payload.obra_social,
                 payload.plan,
                 payload.nro_afiliado,
+                dir_os,
                 creado_por_id,
                 creado_por_nombre,
                 current_user["nombre"],
