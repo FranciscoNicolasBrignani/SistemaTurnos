@@ -3399,7 +3399,7 @@ function App() {
                     <span>{turnoViendoDetalle.nro_afiliado?.trim() || '-'}</span>
                   </div>
                   <div className="detalle-turno-item">
-                    <strong>Dirección de la obra social:</strong>
+                    <strong>Dirección:</strong>
                     <span>
                       {turnoViendoDetalle.direccion_obra_social?.trim() || '-'}
                     </span>
@@ -3761,7 +3761,7 @@ function App() {
                     />
                   </div>
                   <div className="modal-campo">
-                    <label>Dirección de la obra social</label>
+                    <label>Dirección</label>
                     <input
                       type="text"
                       placeholder="Ej: Av. Colón 2450, piso 2"
