@@ -60,6 +60,7 @@ AVISOS_VALIDOS = {
     "Reagendado",
     "Confirmo",
     "Falto",
+    "Cancelo a ultima hora",
     "Reagendar",
 }
 ROLES_VALIDOS = {"admin", "recepcion"}

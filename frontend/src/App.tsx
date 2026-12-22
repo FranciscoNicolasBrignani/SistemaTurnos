@@ -36,6 +36,7 @@ const AVISOS_TODOS = [
   'Reagendado',
   'Confirmo',
   'Falto',
+  'Cancelo a ultima hora',
   'Reagendar',
 ] as const;
 
