@@ -36,7 +36,6 @@ const AVISOS_TODOS = [
   'Reagendado',
   'Confirmo',
   'Falto',
-  'Cancelo a ultima hora',
   'Reagendar',
 ] as const;
 
@@ -94,6 +93,16 @@ const SLOTS_TARDE = [
   '18:30',
 ] as const;
 
+const DIENTES_ADULTOS_SUP_DER = ['18', '17', '16', '15', '14', '13', '12', '11'];
+const DIENTES_ADULTOS_SUP_IZQ = ['21', '22', '23', '24', '25', '26', '27', '28'];
+const DIENTES_ADULTOS_INF_DER = ['48', '47', '46', '45', '44', '43', '42', '41'];
+const DIENTES_ADULTOS_INF_IZQ = ['31', '32', '33', '34', '35', '36', '37', '38'];
+
+const DIENTES_NINOS_SUP_DER = ['55', '54', '53', '52', '51'];
+const DIENTES_NINOS_SUP_IZQ = ['61', '62', '63', '64', '65'];
+const DIENTES_NINOS_INF_DER = ['85', '84', '83', '82', '81'];
+const DIENTES_NINOS_INF_IZQ = ['71', '72', '73', '74', '75'];
+
 const RAW_API_URL =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
     ?.VITE_API_URL || 'https://agenda-consultorio-api-9hcl.onrender.com';
@@ -110,6 +119,16 @@ type AvisoAlta = (typeof AVISOS_ALTA)[number];
 type AvisoTurno = (typeof AVISOS_TODOS)[number];
 type RolUsuario = 'admin' | 'recepcion';
 type EstadoAprobacion = 'pendiente' | 'aprobado' | 'rechazado';
+type CaraDiente = 'top' | 'bottom' | 'left' | 'right' | 'center';
+type EstadoCara = '' | 'caries' | 'arreglado' | 'ausente';
+
+interface FichaClinica {
+  odontograma: Record<string, Partial<Record<CaraDiente, EstadoCara>>>;
+  diagnostico: string;
+  notas_doctor: string;
+  matricula: string;
+  fecha_ficha: string;
+}
 
 interface UsuarioSesion {
   id: number;
@@ -158,6 +177,7 @@ interface Turno {
   plan?: string | null;
   nro_afiliado?: string | null;
   direccion_obra_social?: string | null;
+  ficha_clinica?: FichaClinica | null;
   creado_por_id?: number | null;
   creado_por_nombre?: string | null;
   creado_en?: string | null;
@@ -570,6 +590,17 @@ function App() {
   const [modalAbierto, setModalAbierto] = useState(false);
   const [turnoEditando, setTurnoEditando] = useState<Turno | null>(null);
   const [turnoViendoDetalle, setTurnoViendoDetalle] = useState<Turno | null>(null);
+
+  // Modal Ficha Odontológica (Dental Axis)
+  const [turnoFicha, setTurnoFicha] = useState<Turno | null>(null);
+  const [fichaDraft, setFichaDraft] = useState<FichaClinica>({
+    odontograma: {},
+    diagnostico: '',
+    notas_doctor: '',
+    matricula: '',
+    fecha_ficha: hoyISO,
+  });
+
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
 
@@ -688,7 +719,6 @@ function App() {
     }
   }, [sesion?.token, sesion?.rol, obtenerTurnos, obtenerProfesionales, obtenerUsuariosAdmin]);
 
-  // Refresco periódico por HTTP sin disparar errores de WebSocket en consola
   useEffect(() => {
     if (!sesion?.token) {
       setSyncActiva(false);
@@ -729,13 +759,79 @@ function App() {
 
   useEffect(() => {
     if (!mensajeExito) return;
-
     const timer = window.setTimeout(() => {
       setMensajeExito(null);
     }, 4000);
-
     return () => window.clearTimeout(timer);
   }, [mensajeExito]);
+
+  const abrirFichaClinica = (turno: Turno) => {
+    setMensajeError(null);
+    setTurnoFicha(turno);
+    setFichaDraft(
+      turno.ficha_clinica
+        ? {
+            odontograma: { ...(turno.ficha_clinica.odontograma || {}) },
+            diagnostico: turno.ficha_clinica.diagnostico || '',
+            notas_doctor: turno.ficha_clinica.notas_doctor || '',
+            matricula: turno.ficha_clinica.matricula || '',
+            fecha_ficha: turno.ficha_clinica.fecha_ficha || turno.fecha || hoyISO,
+          }
+        : {
+            odontograma: {},
+            diagnostico: '',
+            notas_doctor: '',
+            matricula: '',
+            fecha_ficha: turno.fecha || hoyISO,
+          }
+    );
+  };
+
+  const alternarCaraDiente = (pieza: string, cara: CaraDiente) => {
+    const orden: EstadoCara[] = ['', 'caries', 'arreglado', 'ausente'];
+    setFichaDraft((prev) => {
+      const actualPieza = prev.odontograma[pieza] || {};
+      const actualEstado = actualPieza[cara] || '';
+      const siguiente = orden[(orden.indexOf(actualEstado) + 1) % orden.length];
+      return {
+        ...prev,
+        odontograma: {
+          ...prev.odontograma,
+          [pieza]: { ...actualPieza, [cara]: siguiente },
+        },
+      };
+    });
+  };
+
+  const guardarFichaClinica = async () => {
+    if (!turnoFicha) return;
+    const clave = `ficha-turno-${turnoFicha.id}`;
+    if (idsOcupados.has(clave)) return;
+
+    setMensajeError(null);
+    marcarOcupado(clave, `Guardando ficha odontológica de ${turnoFicha.nombre}...`);
+    try {
+      const response = await fetch(`${API_BASE}/turnos/${turnoFicha.id}/ficha`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(fichaDraft),
+      });
+      if (response.ok) {
+        setMensajeExito(`Ficha odontológica de ${turnoFicha.nombre} guardada.`);
+        setTurnoFicha(null);
+        await obtenerTurnos();
+      } else {
+        const errData = await response.json().catch(() => null);
+        setMensajeError(
+          formatearErrorApi(errData?.detail, 'No se pudo guardar la ficha.')
+        );
+      }
+    } catch {
+      setMensajeError('No se pudo conectar con el servidor.');
+    } finally {
+      liberarOcupado(clave);
+    }
+  };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1876,6 +1972,8 @@ function App() {
   const guardandoTurnoNuevo = idsOcupados.has('crear-turno');
   const guardandoEdicionTurno =
     turnoEditando !== null && idsOcupados.has(`editar-turno-${turnoEditando.id}`);
+  const guardandoFicha =
+    turnoFicha !== null && idsOcupados.has(`ficha-turno-${turnoFicha.id}`);
   const guardandoProfesional =
     idsOcupados.has('crear-profesional') ||
     (editandoProfId !== null && idsOcupados.has(`editar-profesional-${editandoProfId}`));
@@ -1889,7 +1987,63 @@ function App() {
     [usuariosAdmin]
   );
 
-  // Pantalla de Login / Registro si no hay sesión iniciada
+  const renderDiente = (pieza: string) => {
+    const estadoPieza = fichaDraft.odontograma[pieza] || {};
+    const colorCara = (c: CaraDiente) => {
+      const st = estadoPieza[c];
+      if (st === 'caries') return '#e53935';
+      if (st === 'arreglado') return '#1e88e5';
+      if (st === 'ausente') return '#616161';
+      return '#ffffff';
+    };
+
+    return (
+      <div key={pieza} className="diente-item">
+        <span className="diente-num">{pieza}</span>
+        <svg viewBox="0 0 40 40" className="diente-svg">
+          <polygon
+            points="0,0 40,0 30,10 10,10"
+            fill={colorCara('top')}
+            stroke="#333"
+            strokeWidth="1"
+            onClick={() => alternarCaraDiente(pieza, 'top')}
+          />
+          <polygon
+            points="0,40 40,40 30,30 10,30"
+            fill={colorCara('bottom')}
+            stroke="#333"
+            strokeWidth="1"
+            onClick={() => alternarCaraDiente(pieza, 'bottom')}
+          />
+          <polygon
+            points="0,0 10,10 10,30 0,40"
+            fill={colorCara('left')}
+            stroke="#333"
+            strokeWidth="1"
+            onClick={() => alternarCaraDiente(pieza, 'left')}
+          />
+          <polygon
+            points="40,0 30,10 30,30 40,40"
+            fill={colorCara('right')}
+            stroke="#333"
+            strokeWidth="1"
+            onClick={() => alternarCaraDiente(pieza, 'right')}
+          />
+          <rect
+            x="10"
+            y="10"
+            width="20"
+            height="20"
+            fill={colorCara('center')}
+            stroke="#333"
+            strokeWidth="1"
+            onClick={() => alternarCaraDiente(pieza, 'center')}
+          />
+        </svg>
+      </div>
+    );
+  };
+
   if (!sesion) {
     return (
       <div className="app-container">
@@ -2024,7 +2178,8 @@ function App() {
                 const estaPagado = turno.estado === 'Pago';
                 const ocupadaFilaTurno =
                   idsOcupados.has(`borrar-turno-${turno.id}`) ||
-                  idsOcupados.has(`editar-turno-${turno.id}`);
+                  idsOcupados.has(`editar-turno-${turno.id}`) ||
+                  idsOcupados.has(`ficha-turno-${turno.id}`);
 
                 return (
                   <tr
@@ -2063,6 +2218,14 @@ function App() {
                     )}
                     <td className="celda-acciones">
                       <div className="celda-acciones-inner">
+                        <button
+                          type="button"
+                          className="btn-agendar-slot btn-sm"
+                          disabled={ocupadaFilaTurno}
+                          onClick={() => abrirFichaClinica(turno)}
+                        >
+                          {turno.ficha_clinica ? 'Ficha ✓' : 'Ficha'}
+                        </button>
                         <button
                           type="button"
                           className="btn-ver-calendario btn-sm"
@@ -2360,7 +2523,7 @@ function App() {
         </section>
       )}
 
-      {/* FORMULARIO DESPLEGABLE (SE OCULTA AL GUARDAR O CERRAR) */}
+      {/* FORMULARIO DESPLEGABLE PROFESIONAL */}
       {mostrarFormProfesional && (
         <section className="seccion-profesionales">
           <div className="seccion-turnos-header">
@@ -2542,8 +2705,7 @@ function App() {
                   </div>
                 ) : (
                   <p className="texto-sin-franjas">
-                    Este día todavía no tiene horarios. Agregá uno abajo (por ejemplo
-                    09:00 a 13:30 o 13:30 a 14:00).
+                    Este día todavía no tiene horarios. Agregá uno abajo.
                   </p>
                 )}
 
@@ -2677,9 +2839,7 @@ function App() {
             required
           >
             {profesionalesRegistradosNombres.length === 0 ? (
-              <option value="">
-                Primero cargá un profesional en el sistema
-              </option>
+              <option value="">Primero cargá un profesional en el sistema</option>
             ) : (
               <>
                 <option value="">Seleccioná un profesional registrado</option>
@@ -2846,9 +3006,7 @@ function App() {
             id="edadCliente"
             type="text"
             readOnly
-            value={
-              edadCalculadaNuevo !== null ? `${edadCalculadaNuevo} años` : '-'
-            }
+            value={edadCalculadaNuevo !== null ? `${edadCalculadaNuevo} años` : '-'}
           />
         </div>
 
@@ -2916,7 +3074,7 @@ function App() {
             </div>
 
             <div className="campo">
-              <label htmlFor="direccionObraSocial">Dirección</label>
+              <label htmlFor="direccionObraSocial">Dirección de la obra social</label>
               <input
                 id="direccionObraSocial"
                 type="text"
@@ -2960,13 +3118,13 @@ function App() {
         </button>
       </form>
 
-      {!modalAbierto && !turnoViendoDetalle && mensajeError && (
+      {!modalAbierto && !turnoViendoDetalle && !turnoFicha && mensajeError && (
         <div className={claseMensajeError} role="alert">
           {mensajeError}
         </div>
       )}
 
-      {!modalAbierto && !turnoViendoDetalle && mensajeExito && (
+      {!modalAbierto && !turnoViendoDetalle && !turnoFicha && mensajeExito && (
         <div className="mensaje-exito" role="status">
           {mensajeExito}
         </div>
@@ -3085,17 +3243,9 @@ function App() {
         )}
       </div>
 
-      {renderTablaFranja(
-        'Turno Mañana',
-        '09:00 a 12:30 (hasta las 13:00)',
-        filasManana
-      )}
+      {renderTablaFranja('Turno Mañana', '09:00 a 12:30 (hasta las 13:00)', filasManana)}
 
-      {renderTablaFranja(
-        'Turno Tarde',
-        '13:00 a 18:30 (cierre a las 19:00)',
-        filasTarde
-      )}
+      {renderTablaFranja('Turno Tarde', '13:00 a 18:30 (cierre a las 19:00)', filasTarde)}
 
       {profesionales.length > 0 && (
         <section className="seccion-profesionales">
@@ -3270,7 +3420,7 @@ function App() {
         </section>
       )}
 
-      {/* MODAL VER TURNO (DETALLE COMPLETO) */}
+      {/* MODAL VER TURNO */}
       {turnoViendoDetalle && (
         <div className="modal-overlay">
           <div className="modal-content detalle-turno-modal">
@@ -3357,7 +3507,6 @@ function App() {
                     : 'Sin observaciones'}
                 </span>
               </div>
-
               <div className="detalle-turno-item">
                 <strong>DNI:</strong>
                 <span>{turnoViendoDetalle.dni?.trim() || '-'}</span>
@@ -3400,7 +3549,7 @@ function App() {
                     <span>{turnoViendoDetalle.nro_afiliado?.trim() || '-'}</span>
                   </div>
                   <div className="detalle-turno-item">
-                    <strong>Dirección:</strong>
+                    <strong>Dirección de la obra social:</strong>
                     <span>
                       {turnoViendoDetalle.direccion_obra_social?.trim() || '-'}
                     </span>
@@ -3410,6 +3559,17 @@ function App() {
             </div>
 
             <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-agendar-slot"
+                onClick={() => {
+                  const actual = turnoViendoDetalle;
+                  setTurnoViendoDetalle(null);
+                  abrirFichaClinica(actual);
+                }}
+              >
+                Abrir ficha
+              </button>
               <button
                 type="button"
                 className="btn-editar"
@@ -3762,7 +3922,7 @@ function App() {
                     />
                   </div>
                   <div className="modal-campo">
-                    <label>Dirección</label>
+                    <label>Dirección de la obra social</label>
                     <input
                       type="text"
                       placeholder="Ej: Av. Colón 2450, piso 2"
@@ -3822,6 +3982,171 @@ function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL FICHA ODONTOLÓGICA (DENTAL AXIS) */}
+      {turnoFicha && (
+        <div className="modal-overlay">
+          <div className="modal-content ficha-modal">
+            <div className="ficha-header">
+              <div>
+                <h3>DENTAL AXIS · Ficha Odontológica</h3>
+                <small>Dirección: Moreno 3324 · Teléfono: 2236970201</small>
+              </div>
+              <button
+                type="button"
+                className="btn-sm btn-secundario"
+                onClick={() => window.print()}
+              >
+                Imprimir / PDF
+              </button>
+            </div>
+
+            <div className="ficha-datos-paciente">
+              <div>
+                <strong>Paciente:</strong> {turnoFicha.nombre}
+              </div>
+              <div>
+                <strong>DNI:</strong> {turnoFicha.dni || '-'}
+              </div>
+              <div>
+                <strong>Obra Social / Prepaga:</strong>{' '}
+                {turnoFicha.tiene_obra_social
+                  ? turnoFicha.obra_social || '-'
+                  : 'Particular'}
+              </div>
+              <div>
+                <strong>N° Afiliado:</strong>{' '}
+                {turnoFicha.tiene_obra_social
+                  ? turnoFicha.nro_afiliado || '-'
+                  : '-'}
+              </div>
+            </div>
+
+            <h4>ODONTOGRAMA</h4>
+            <p className="ficha-leyenda">
+              Tocá cada cara del diente para alternar: <strong>Blanco</strong> (sano) ·{' '}
+              <span style={{ color: '#e53935' }}>Rojo</span> (caries) ·{' '}
+              <span style={{ color: '#1e88e5' }}>Azul</span> (arreglado) ·{' '}
+              <span style={{ color: '#616161' }}>Gris</span> (ausente)
+            </p>
+
+            <div className="odontograma-bloque">
+              <div className="odontograma-fila">
+                <div className="cuadrante">
+                  {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante">
+                  {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
+                </div>
+              </div>
+              <div className="odontograma-fila">
+                <div className="cuadrante">
+                  {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante">
+                  {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
+                </div>
+              </div>
+              <div className="odontograma-fila">
+                <div className="cuadrante">
+                  {DIENTES_NINOS_SUP_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante">
+                  {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
+                </div>
+              </div>
+              <div className="odontograma-fila">
+                <div className="cuadrante">
+                  {DIENTES_NINOS_INF_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante">
+                  {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
+                </div>
+              </div>
+            </div>
+
+            <div className="modal-campo">
+              <label>Diagnóstico</label>
+              <textarea
+                rows={3}
+                value={fichaDraft.diagnostico}
+                disabled={guardandoFicha}
+                onChange={(e) =>
+                  setFichaDraft({ ...fichaDraft, diagnostico: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="ficha-datos-paciente">
+              <div className="modal-campo">
+                <label>Dr (a):</label>
+                <input type="text" readOnly value={turnoFicha.profesional} />
+              </div>
+              <div className="modal-campo">
+                <label>Fecha:</label>
+                <input
+                  type="date"
+                  value={fichaDraft.fecha_ficha}
+                  disabled={guardandoFicha}
+                  onChange={(e) =>
+                    setFichaDraft({ ...fichaDraft, fecha_ficha: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="modal-campo">
+              <label>Notas del Doctor(a):</label>
+              <textarea
+                rows={3}
+                value={fichaDraft.notas_doctor}
+                disabled={guardandoFicha}
+                onChange={(e) =>
+                  setFichaDraft({ ...fichaDraft, notas_doctor: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>M.N. / M.P. del profesional</label>
+              <input
+                type="text"
+                placeholder="Ej: M.P. 12345"
+                value={fichaDraft.matricula}
+                disabled={guardandoFicha}
+                onChange={(e) =>
+                  setFichaDraft({ ...fichaDraft, matricula: e.target.value })
+                }
+              />
+            </div>
+
+            {mensajeError && (
+              <div className={claseMensajeError} role="alert">
+                {mensajeError}
+              </div>
+            )}
+
+            <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-cancelar"
+                disabled={guardandoFicha}
+                onClick={() => setTurnoFicha(null)}
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                className="btn-guardar"
+                disabled={guardandoFicha}
+                onClick={guardarFichaClinica}
+              >
+                {guardandoFicha ? 'Guardando...' : 'Guardar Ficha'}
+              </button>
+            </div>
           </div>
         </div>
       )}

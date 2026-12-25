@@ -60,7 +60,6 @@ AVISOS_VALIDOS = {
     "Reagendado",
     "Confirmo",
     "Falto",
-    "Cancelo a ultima hora",
     "Reagendar",
 }
 ROLES_VALIDOS = {"admin", "recepcion"}
@@ -265,7 +264,8 @@ def init_db() -> None:
                 creado_por_id INTEGER,
                 creado_por_nombre TEXT,
                 creado_en TEXT NOT NULL,
-                editado_por_nombre TEXT
+                editado_por_nombre TEXT,
+                ficha_clinica TEXT
             );
             """
         )
@@ -281,6 +281,8 @@ def init_db() -> None:
                 ADD COLUMN IF NOT EXISTS edad INTEGER;
                 ALTER TABLE turnos
                 ADD COLUMN IF NOT EXISTS direccion_obra_social TEXT;
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS ficha_clinica TEXT;
                 """
             )
         else:
@@ -309,6 +311,8 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE turnos ADD COLUMN edad INTEGER;")
             if "direccion_obra_social" not in cols:
                 conn.execute("ALTER TABLE turnos ADD COLUMN direccion_obra_social TEXT;")
+            if "ficha_clinica" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN ficha_clinica TEXT;")
 
         admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
@@ -425,6 +429,14 @@ class ProfesionalIn(BaseModel):
     dias_trabajo: List[str] = Field(default_factory=list)
 
 
+class FichaClinicaIn(BaseModel):
+    odontograma: Dict[str, Any] = Field(default_factory=dict)
+    diagnostico: str = ""
+    notas_doctor: str = ""
+    matricula: str = ""
+    fecha_ficha: str = ""
+
+
 class TurnoIn(BaseModel):
     nombre: str
     telefono: str
@@ -447,6 +459,7 @@ class TurnoIn(BaseModel):
     plan: Optional[str] = None
     nro_afiliado: Optional[str] = None
     direccion_obra_social: Optional[str] = None
+    ficha_clinica: Optional[Dict[str, Any]] = None
     creado_por_id: Optional[int] = None
     creado_por_nombre: Optional[str] = None
 
@@ -521,6 +534,12 @@ def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
     if edad_calc is None:
         edad_calc = row.get("edad")
 
+    ficha_raw = row.get("ficha_clinica")
+    try:
+        ficha_dict = json.loads(ficha_raw) if ficha_raw else None
+    except Exception:
+        ficha_dict = None
+
     item: Dict[str, Any] = {
         "id": row["id"],
         "nombre": row["nombre"],
@@ -544,6 +563,7 @@ def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
         "plan": row["plan"],
         "nro_afiliado": row["nro_afiliado"],
         "direccion_obra_social": row.get("direccion_obra_social"),
+        "ficha_clinica": ficha_dict,
         "creado_en": row["creado_en"],
     }
     if es_admin:
@@ -883,6 +903,11 @@ async def crear_turno(
         if payload.tiene_obra_social
         else None
     )
+    ficha_json = (
+        json.dumps(payload.ficha_clinica, ensure_ascii=False)
+        if payload.ficha_clinica is not None
+        else None
+    )
 
     with get_conn() as conn:
         cur = conn.execute(
@@ -892,9 +917,9 @@ async def crear_turno(
                 prestacion, valor, pago_profesional, medio_pago, estado, aviso,
                 observaciones, dni, fecha_nacimiento, edad,
                 tiene_obra_social, obra_social, plan, nro_afiliado, direccion_obra_social,
-                creado_por_id, creado_por_nombre, creado_en, editado_por_nombre
+                creado_por_id, creado_por_nombre, creado_en, editado_por_nombre, ficha_clinica
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?);
             """,
             (
                 payload.nombre.strip(),
@@ -921,6 +946,7 @@ async def crear_turno(
                 creado_por_id,
                 creado_por_nombre,
                 ahora_iso,
+                ficha_json,
             ),
         )
         conn.commit()
@@ -955,6 +981,11 @@ async def actualizar_turno(
             if payload.tiene_obra_social
             else None
         )
+        ficha_json = (
+            json.dumps(payload.ficha_clinica, ensure_ascii=False)
+            if payload.ficha_clinica is not None
+            else existente.get("ficha_clinica")
+        )
 
         conn.execute(
             """
@@ -965,7 +996,8 @@ async def actualizar_turno(
                 fecha_nacimiento = ?, edad = ?,
                 tiene_obra_social = ?, obra_social = ?, plan = ?, nro_afiliado = ?,
                 direccion_obra_social = ?,
-                creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?
+                creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?,
+                ficha_clinica = ?
             WHERE id = ?;
             """,
             (
@@ -993,8 +1025,32 @@ async def actualizar_turno(
                 creado_por_id,
                 creado_por_nombre,
                 current_user["nombre"],
+                ficha_json,
                 turno_id,
             ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
+
+    await ws_manager.broadcast({"evento": "turnos_actualizados"})
+    es_admin = current_user.get("rol") == "admin"
+    return row_to_turno(row, es_admin=es_admin)
+
+
+@app.put("/turnos/{turno_id}/ficha")
+async def guardar_ficha_clinica(
+    turno_id: int,
+    payload: FichaClinicaIn,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    ficha_json = json.dumps(payload.model_dump(), ensure_ascii=False)
+    with get_conn() as conn:
+        existe = conn.execute("SELECT id FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
+        if not existe:
+            raise HTTPException(status_code=404, detail="Turno no encontrado.")
+        conn.execute(
+            "UPDATE turnos SET ficha_clinica = ?, editado_por_nombre = ? WHERE id = ?;",
+            (ficha_json, current_user["nombre"], turno_id),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
