@@ -351,7 +351,7 @@ button:active:not(:disabled) {
   background-color: #cbd5e1;
 }
 
-/* Tablas Turno Mañana / Turno Tarde */
+/* Tablas Turno Mañana / Turno Tarde / Historial */
 .franja-bloque {
   background-color: var(--bg-card);
   border-radius: var(--radius);
@@ -378,10 +378,12 @@ button:active:not(:disabled) {
 .tabla-wrapper {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .tabla-turnos {
   width: 100%;
+  min-width: 820px;
   border-collapse: collapse;
   font-size: 0.88rem;
 }
@@ -399,6 +401,23 @@ button:active:not(:disabled) {
   font-weight: 700;
   color: var(--text-main);
   white-space: nowrap;
+}
+
+/* Columna Ficha: evita que "Ver / Editar ✓" se parta en varias líneas */
+.tabla-turnos th:nth-child(7),
+.tabla-turnos td:nth-child(7) {
+  min-width: 132px;
+  white-space: nowrap;
+}
+
+.tabla-turnos td:nth-child(7) .btn-agendar-slot.btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.15;
 }
 
 .fila-libre {
@@ -1030,7 +1049,6 @@ section.seccion-profesionales > .seccion-turnos-header + div {
   margin: 12px 0 22px;
 }
 
-/* Cada tarjeta de ficha (evita agarrar el contenedor de la tabla de turnos) */
 section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) {
   background: #ffffff;
   border: 1px solid #dfe6ee;
@@ -1051,7 +1069,6 @@ section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p):hove
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 
-/* Encabezado de cada ficha: fecha + profesional + botón */
 section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child {
   display: flex;
   align-items: flex-start;
@@ -1081,7 +1098,6 @@ section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > di
   font-weight: 600;
 }
 
-/* Chips de metadatos: piezas marcadas y matrícula */
 section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) {
   display: flex;
   flex-wrap: wrap;
@@ -1106,7 +1122,6 @@ section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > di
   font-weight: 600;
 }
 
-/* Diagnóstico y notas */
 section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p {
   margin: 0;
   font-size: 0.88rem;
@@ -1145,6 +1160,12 @@ section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p 
   }
 }
 
+@media (max-width: 560px) {
+  .formulario {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media print {
   section.seccion-profesionales > .seccion-turnos-header + div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1158,12 +1179,5 @@ section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p 
 
   section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
     display: none;
-  }
-}
-
-
-@media (max-width: 560px) {
-  .formulario {
-    grid-template-columns: 1fr;
   }
 }
