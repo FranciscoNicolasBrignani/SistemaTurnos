@@ -214,6 +214,13 @@ type FilaFranja =
       ocupadoReal: boolean;
     };
 
+const obtenerClavePaciente = (nombre?: string, dni?: string): string => {
+  const dniLimpio = (dni || '').trim().toLowerCase();
+  if (dniLimpio) return `dni:${dniLimpio}`;
+  const nombreLimpio = (nombre || '').trim().toLowerCase();
+  return nombreLimpio ? `nom:${nombreLimpio}` : '';
+};
+
 const formatearErrorApi = (detail: unknown, fallback: string): string => {
   if (typeof detail === 'string' && detail.trim()) {
     return detail;
@@ -515,11 +522,9 @@ function App() {
   const [profesionales, setProfesionales] = useState<Profesional[]>([]);
   const [syncActiva, setSyncActiva] = useState(false);
 
-  // Mensaje de acción en curso y bloqueo anti-doble-clic por operación
   const [mensajeAccion, setMensajeAccion] = useState<string>('');
   const [idsOcupados, setIdsOcupados] = useState<Set<string>>(new Set());
 
-  // Recordatorios de turnos registrados con "Falta pagar" tras 2 horas
   const [registrosRecordatorio, setRegistrosRecordatorio] = useState<
     Record<string, RegistroRecordatorio>
   >(() => leerRecordatoriosStorage());
@@ -552,7 +557,7 @@ function App() {
     [fechaNacimiento]
   );
 
-  // Apartado de carga / edición de profesional (oculto por defecto)
+  // Profesional
   const [mostrarFormProfesional, setMostrarFormProfesional] = useState(false);
   const [profNombre, setProfNombre] = useState('');
   const [profEspecialidad, setProfEspecialidad] = useState('');
@@ -569,7 +574,6 @@ function App() {
     mes0: hoyDate.getMonth(),
   });
 
-  // Calendario de consulta debajo de la tabla de profesionales registrados
   const [profesionalCalendarioId, setProfesionalCalendarioId] = useState<number | null>(
     null
   );
@@ -583,6 +587,7 @@ function App() {
   const [filtroPaciente, setFiltroPaciente] = useState<string>('');
   const [fechaTabla, setFechaTabla] = useState<string>(hoyISO);
   const [profesionalTabla, setProfesionalTabla] = useState<string>('TODOS');
+  const [verTodasFechasProfesional, setVerTodasFechasProfesional] = useState<boolean>(false);
   const [filtroMedioPago, setFiltroMedioPago] = useState<string>('TODOS');
   const [filtroEstado, setFiltroEstado] = useState<string>('TODOS');
   const [filtroAviso, setFiltroAviso] = useState<string>('TODOS');
@@ -634,6 +639,7 @@ function App() {
     setProfesionales([]);
     setUsuariosAdmin([]);
     setFiltroPaciente('');
+    setVerTodasFechasProfesional(false);
     setFiltroRecepcionista('TODOS');
     setAuthError(null);
     setMensajeAccion('');
@@ -767,17 +773,49 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [mensajeExito]);
 
+  // Mapa consolidado de ficha única por paciente
+  const fichasPorPaciente = useMemo(() => {
+    const mapa = new Map<string, FichaClinica>();
+
+    const ordenados = [...turnos].sort((a, b) => {
+      const cmpFecha = a.fecha.localeCompare(b.fecha);
+      if (cmpFecha !== 0) return cmpFecha;
+      const cmpHora = (a.hora || '').localeCompare(b.hora || '');
+      if (cmpHora !== 0) return cmpHora;
+      return a.id - b.id;
+    });
+
+    for (const t of ordenados) {
+      if (!t.ficha_clinica) continue;
+      const clave = obtenerClavePaciente(t.nombre, t.dni);
+      if (!clave) continue;
+      const prev = mapa.get(clave);
+      mapa.set(clave, prev ? { ...prev, ...t.ficha_clinica } : t.ficha_clinica);
+    }
+
+    return mapa;
+  }, [turnos]);
+
+  const obtenerFichaPaciente = useCallback(
+    (turno: Turno): FichaClinica | null => {
+      const clave = obtenerClavePaciente(turno.nombre, turno.dni);
+      return (clave && fichasPorPaciente.get(clave)) || turno.ficha_clinica || null;
+    },
+    [fichasPorPaciente]
+  );
+
   const abrirFichaClinica = (turno: Turno) => {
     setMensajeError(null);
     setTurnoFicha(turno);
+    const fichaBase = obtenerFichaPaciente(turno);
     setFichaDraft(
-      turno.ficha_clinica
+      fichaBase
         ? {
-            odontograma: { ...(turno.ficha_clinica.odontograma || {}) },
-            diagnostico: turno.ficha_clinica.diagnostico || '',
-            notas_doctor: turno.ficha_clinica.notas_doctor || '',
-            matricula: turno.ficha_clinica.matricula || '',
-            fecha_ficha: turno.ficha_clinica.fecha_ficha || turno.fecha || hoyISO,
+            odontograma: { ...(fichaBase.odontograma || {}) },
+            diagnostico: fichaBase.diagnostico || '',
+            notas_doctor: fichaBase.notas_doctor || '',
+            matricula: fichaBase.matricula || '',
+            fecha_ficha: fichaBase.fecha_ficha || turno.fecha || hoyISO,
           }
         : {
             odontograma: {},
@@ -819,6 +857,16 @@ function App() {
         body: JSON.stringify(fichaDraft),
       });
       if (response.ok) {
+        const clavePaciente = obtenerClavePaciente(turnoFicha.nombre, turnoFicha.dni);
+        if (clavePaciente) {
+          setTurnos((prev) =>
+            prev.map((t) =>
+              obtenerClavePaciente(t.nombre, t.dni) === clavePaciente
+                ? { ...t, ficha_clinica: { ...fichaDraft } }
+                : t
+            )
+          );
+        }
         setMensajeExito(`Ficha odontológica de ${turnoFicha.nombre} guardada.`);
         setTurnoFicha(null);
         await obtenerTurnos();
@@ -1110,10 +1158,8 @@ function App() {
     turnos.forEach((t) => {
       const nombreLimpio = (t.nombre || '').trim();
       const dniLimpio = (t.dni || '').trim();
-      if (!nombreLimpio && !dniLimpio) return;
-      const clave = dniLimpio
-        ? `dni:${dniLimpio.toLowerCase()}`
-        : `nom:${nombreLimpio.toLowerCase()}`;
+      const clave = obtenerClavePaciente(nombreLimpio, dniLimpio);
+      if (!clave) return;
       const actual = mapa.get(clave);
       if (actual) {
         actual.cantidad += 1;
@@ -1131,22 +1177,29 @@ function App() {
     );
   }, [turnos]);
 
-  const filtroPacienteNormalizado = filtroPaciente
-    .trim()
-    .replace(/\s*\([^)]*\)\s*$/, '')
-    .toLowerCase();
-  const modoHistorialPaciente = filtroPacienteNormalizado.length > 0;
+  const filtroPacienteClave = filtroPaciente.trim().toLowerCase();
+  const modoHistorialPaciente = filtroPacienteClave.length > 0;
+
+  const pacienteSeleccionadoHistorial = useMemo(
+    () =>
+      pacientesHistorial.find(
+        (p) => p.clave.toLowerCase() === filtroPacienteClave
+      ),
+    [pacientesHistorial, filtroPacienteClave]
+  );
+
+  const tituloPacienteHistorial = pacienteSeleccionadoHistorial
+    ? pacienteSeleccionadoHistorial.dni
+      ? `${pacienteSeleccionadoHistorial.nombre} (${pacienteSeleccionadoHistorial.dni})`
+      : pacienteSeleccionadoHistorial.nombre
+    : filtroPaciente.trim();
 
   const turnosHistorialPaciente = useMemo(() => {
     if (!modoHistorialPaciente) return [];
     return turnos
       .filter((t) => {
-        const coincideNombre = (t.nombre || '')
-          .toLowerCase()
-          .includes(filtroPacienteNormalizado);
-        const coincideDni = (t.dni || '')
-          .toLowerCase()
-          .includes(filtroPacienteNormalizado);
+        const claveTurno = obtenerClavePaciente(t.nombre, t.dni);
+        const coincidePaciente = claveTurno === filtroPacienteClave;
         const mismoProf =
           profesionalTabla === 'TODOS' ||
           t.profesional.trim().toLowerCase() === profesionalTabla.toLowerCase();
@@ -1161,7 +1214,7 @@ function App() {
           (t.creado_por_nombre || '').trim().toLowerCase() ===
             filtroRecepcionista.toLowerCase();
         return (
-          (coincideNombre || coincideDni) &&
+          coincidePaciente &&
           mismoProf &&
           coincideMedio &&
           coincideEstado &&
@@ -1176,8 +1229,53 @@ function App() {
       });
   }, [
     modoHistorialPaciente,
+    filtroPacienteClave,
     turnos,
-    filtroPacienteNormalizado,
+    profesionalTabla,
+    filtroMedioPago,
+    filtroEstado,
+    filtroAviso,
+    esAdmin,
+    filtroRecepcionista,
+  ]);
+
+  const modoHistorialProfesional =
+    !modoHistorialPaciente &&
+    verTodasFechasProfesional &&
+    profesionalTabla !== 'TODOS';
+
+  const turnosHistorialProfesional = useMemo(() => {
+    if (!modoHistorialProfesional) return [];
+    return turnos
+      .filter((t) => {
+        const mismoProf =
+          t.profesional.trim().toLowerCase() === profesionalTabla.toLowerCase();
+        const coincideMedio =
+          filtroMedioPago === 'TODOS' || t.medio_pago === filtroMedioPago;
+        const coincideEstado =
+          filtroEstado === 'TODOS' || t.estado === filtroEstado;
+        const coincideAviso = filtroAviso === 'TODOS' || t.aviso === filtroAviso;
+        const coincideRecepcionista =
+          !esAdmin ||
+          filtroRecepcionista === 'TODOS' ||
+          (t.creado_por_nombre || '').trim().toLowerCase() ===
+            filtroRecepcionista.toLowerCase();
+        return (
+          mismoProf &&
+          coincideMedio &&
+          coincideEstado &&
+          coincideAviso &&
+          coincideRecepcionista
+        );
+      })
+      .sort((a, b) => {
+        const cmpFecha = b.fecha.localeCompare(a.fecha);
+        if (cmpFecha !== 0) return cmpFecha;
+        return b.hora.localeCompare(a.hora);
+      });
+  }, [
+    modoHistorialProfesional,
+    turnos,
     profesionalTabla,
     filtroMedioPago,
     filtroEstado,
@@ -1817,6 +1915,7 @@ function App() {
 
   const seleccionarSlotLibre = (slotHora: string) => {
     setFiltroPaciente('');
+    setVerTodasFechasProfesional(false);
     setFecha(fechaTabla);
     setHora(slotHora);
     if (profesionalTabla !== 'TODOS') {
@@ -1953,6 +2052,7 @@ function App() {
 
   const limpiarFiltros = () => {
     setFiltroPaciente('');
+    setVerTodasFechasProfesional(false);
     setProfesionalTabla('TODOS');
     setFiltroMedioPago('TODOS');
     setFiltroEstado('TODOS');
@@ -1962,6 +2062,7 @@ function App() {
 
   const hayFiltrosActivos =
     modoHistorialPaciente ||
+    modoHistorialProfesional ||
     profesionalTabla !== 'TODOS' ||
     filtroMedioPago !== 'TODOS' ||
     filtroEstado !== 'TODOS' ||
@@ -2075,6 +2176,22 @@ function App() {
     () => usuariosAdmin.filter((u) => u.estado_aprobacion === 'pendiente').length,
     [usuariosAdmin]
   );
+
+  const fichasDelHistorial = useMemo(() => {
+    const vistas = new Set<string>();
+    const resultado: Array<{ clave: string; turno: Turno; ficha: FichaClinica }> = [];
+
+    for (const t of turnosHistorialPaciente) {
+      const clave = obtenerClavePaciente(t.nombre, t.dni) || `turno-${t.id}`;
+      if (vistas.has(clave)) continue;
+      const ficha = obtenerFichaPaciente(t);
+      if (!ficha) continue;
+      vistas.add(clave);
+      resultado.push({ clave, turno: t, ficha });
+    }
+
+    return resultado;
+  }, [turnosHistorialPaciente, obtenerFichaPaciente]);
 
   const renderDiente = (pieza: string) => {
     const estadoPieza = fichaDraft.odontograma[pieza] || {};
@@ -2265,6 +2382,7 @@ function App() {
               if (fila.tipo === 'turno') {
                 const { turno } = fila;
                 const estaPagado = turno.estado === 'Pago';
+                const tieneFicha = Boolean(obtenerFichaPaciente(turno));
                 const ocupadaFilaTurno =
                   idsOcupados.has(`borrar-turno-${turno.id}`) ||
                   idsOcupados.has(`editar-turno-${turno.id}`) ||
@@ -2313,7 +2431,7 @@ function App() {
                           disabled={ocupadaFilaTurno}
                           onClick={() => abrirFichaClinica(turno)}
                         >
-                          {turno.ficha_clinica ? 'Ficha ✓' : 'Ficha'}
+                          {tieneFicha ? 'Ficha ✓' : 'Ficha'}
                         </button>
                         <button
                           type="button"
@@ -2391,10 +2509,6 @@ function App() {
     </div>
   );
 
-  const fichasDelHistorial = turnosHistorialPaciente.filter((t) =>
-    Boolean(t.ficha_clinica)
-  );
-
   return (
     <div className="app-container">
       {/* CABECERA DE SESIÓN */}
@@ -2413,14 +2527,12 @@ function App() {
         </button>
       </div>
 
-      {/* AVISO DE ACCIÓN EN CURSO */}
       {mensajeAccion && (
         <div className="mensaje-exito" role="status">
           {mensajeAccion}
         </div>
       )}
 
-      {/* RECORDATORIO AUTOMÁTICO TRAS 2 HORAS SIN PAGO */}
       {recordatoriosPendientes2Horas.length > 0 && (
         <section className="recordatorio-whatsapp-banner" role="alert">
           <div className="recordatorio-whatsapp-header">
@@ -2477,7 +2589,6 @@ function App() {
         </section>
       )}
 
-      {/* BARRA SUPERIOR COMPACTA PARA CARGAR UN NUEVO PROFESIONAL */}
       <div className="barra-superior-prof">
         <button
           type="button"
@@ -2499,7 +2610,6 @@ function App() {
         </button>
       </div>
 
-      {/* PANEL EXCLUSIVO DE ADMINISTRADOR: APROBACIÓN DE USUARIOS */}
       {esAdmin && (
         <section className="seccion-profesionales">
           <div className="seccion-turnos-header">
@@ -2616,7 +2726,6 @@ function App() {
         </section>
       )}
 
-      {/* FORMULARIO DESPLEGABLE PROFESIONAL */}
       {mostrarFormProfesional && (
         <section className="seccion-profesionales">
           <div className="seccion-turnos-header">
@@ -3226,35 +3335,35 @@ function App() {
       <div className="seccion-turnos-header">
         <h2>
           {modoHistorialPaciente
-            ? `Historial del paciente: "${filtroPaciente.trim()}" (todas las fechas)`
-            : `Agenda por Turno (${formatearFecha(fechaTabla)})`}
+            ? `Historial del paciente: "${tituloPacienteHistorial}" (todas las fechas)`
+            : modoHistorialProfesional
+              ? `Todos los turnos de ${profesionalTabla} (todas las fechas)`
+              : `Agenda por Turno (${formatearFecha(fechaTabla)})`}
         </h2>
         <span className="contador-turnos">
           {modoHistorialPaciente
             ? `${turnosHistorialPaciente.length} turno(s) encontrado(s)`
-            : `${turnosDelDia.length} turno(s) asignado(s)`}
+            : modoHistorialProfesional
+              ? `${turnosHistorialProfesional.length} turno(s) encontrado(s)`
+              : `${turnosDelDia.length} turno(s) asignado(s)`}
         </span>
       </div>
 
       <div className="filtros-panel filtros-panel-4">
         <div className="filtro-campo">
           <label htmlFor="filtroPaciente">Paciente (todas las fechas)</label>
-          <input
+          <select
             id="filtroPaciente"
-            list="listaPacientesHistorial"
-            type="text"
-            placeholder="Buscar por nombre o DNI..."
             value={filtroPaciente}
             onChange={(e) => setFiltroPaciente(e.target.value)}
-          />
-          <datalist id="listaPacientesHistorial">
+          >
+            <option value="">Todos los pacientes (por fecha)</option>
             {pacientesHistorial.map((p) => (
-              <option
-                key={p.clave}
-                value={p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
-              />
+              <option key={p.clave} value={p.clave}>
+                {p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
+              </option>
             ))}
-          </datalist>
+          </select>
         </div>
 
         <div className="filtro-campo">
@@ -3263,7 +3372,7 @@ function App() {
             id="fechaTabla"
             type="date"
             value={fechaTabla}
-            disabled={modoHistorialPaciente}
+            disabled={modoHistorialPaciente || modoHistorialProfesional}
             onChange={(e) => setFechaTabla(e.target.value)}
           />
         </div>
@@ -3273,7 +3382,13 @@ function App() {
           <select
             id="profesionalTabla"
             value={profesionalTabla}
-            onChange={(e) => setProfesionalTabla(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setProfesionalTabla(val);
+              if (val === 'TODOS') {
+                setVerTodasFechasProfesional(false);
+              }
+            }}
           >
             <option value="TODOS">Todos los profesionales</option>
             {profesionalesFiltroUnicos.map((prof) => (
@@ -3282,6 +3397,19 @@ function App() {
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="filtro-campo campo-checkbox">
+          <label htmlFor="verTodasFechasProf">
+            <input
+              id="verTodasFechasProf"
+              type="checkbox"
+              disabled={modoHistorialPaciente || profesionalTabla === 'TODOS'}
+              checked={verTodasFechasProfesional}
+              onChange={(e) => setVerTodasFechasProfesional(e.target.checked)}
+            />
+            Todas las fechas del profesional
+          </label>
         </div>
 
         <div className="filtro-campo">
@@ -3366,7 +3494,7 @@ function App() {
       {modoHistorialPaciente ? (
         <section className="seccion-profesionales">
           <div className="seccion-turnos-header">
-            <h3>Fichas odontológicas cargadas</h3>
+            <h3>Ficha odontológica consolidada del paciente</h3>
             <span className="contador-turnos">
               {fichasDelHistorial.length} ficha(s)
             </span>
@@ -3378,8 +3506,7 @@ function App() {
             </p>
           ) : (
             <div className="historial-fichas-grid">
-              {fichasDelHistorial.map((t) => {
-                const ficha = t.ficha_clinica!;
+              {fichasDelHistorial.map(({ clave, turno: t, ficha }) => {
                 const piezasMarcadas = Object.entries(
                   ficha.odontograma || {}
                 ).filter(([, caras]) =>
@@ -3387,7 +3514,7 @@ function App() {
                 ).length;
 
                 return (
-                  <div key={`ficha-${t.id}`} className="historial-ficha-card">
+                  <div key={`ficha-${clave}`} className="historial-ficha-card">
                     <div className="historial-ficha-top">
                       <div>
                         <strong>
@@ -3455,6 +3582,7 @@ function App() {
                 ) : (
                   turnosHistorialPaciente.map((turno) => {
                     const estaPagado = turno.estado === 'Pago';
+                    const tieneFicha = Boolean(obtenerFichaPaciente(turno));
                     const ocupadaFilaTurno =
                       idsOcupados.has(`borrar-turno-${turno.id}`) ||
                       idsOcupados.has(`editar-turno-${turno.id}`) ||
@@ -3499,7 +3627,117 @@ function App() {
                             disabled={ocupadaFilaTurno}
                             onClick={() => abrirFichaClinica(turno)}
                           >
-                            {turno.ficha_clinica ? 'Ver / Editar ✓' : 'Cargar ficha'}
+                            {tieneFicha ? 'Ver / Editar ✓' : 'Cargar ficha'}
+                          </button>
+                        </td>
+                        <td className="celda-acciones">
+                          <div className="celda-acciones-inner">
+                            <button
+                              type="button"
+                              className="btn-ver-calendario btn-sm"
+                              disabled={ocupadaFilaTurno}
+                              onClick={() => setTurnoViendoDetalle(turno)}
+                            >
+                              Ver turno
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-editar btn-sm"
+                              disabled={ocupadaFilaTurno}
+                              onClick={() => abrirEditor(turno)}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-eliminar btn-sm"
+                              disabled={ocupadaFilaTurno}
+                              onClick={() => eliminarTurno(turno.id)}
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : modoHistorialProfesional ? (
+        <section className="seccion-profesionales">
+          <div className="tabla-wrapper">
+            <table className="tabla-turnos">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Horario</th>
+                  <th>Paciente</th>
+                  <th>Asunto</th>
+                  <th>Aviso</th>
+                  <th>Pago</th>
+                  <th>Ficha</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {turnosHistorialProfesional.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="celda-vacia-filtro">
+                      No hay turnos para ese profesional con los filtros actuales.
+                    </td>
+                  </tr>
+                ) : (
+                  turnosHistorialProfesional.map((turno) => {
+                    const estaPagado = turno.estado === 'Pago';
+                    const tieneFicha = Boolean(obtenerFichaPaciente(turno));
+                    const ocupadaFilaTurno =
+                      idsOcupados.has(`borrar-turno-${turno.id}`) ||
+                      idsOcupados.has(`editar-turno-${turno.id}`) ||
+                      idsOcupados.has(`ficha-turno-${turno.id}`);
+
+                    return (
+                      <tr
+                        key={`prof-hist-${turno.id}`}
+                        className={`fila-ocupada fila-estado-${slugClase(turno.estado)}`}
+                      >
+                        <td className="celda-horario">
+                          {formatearFecha(turno.fecha)}
+                        </td>
+                        <td className="celda-horario">
+                          {formatearRangoHorario(
+                            turno.hora,
+                            turno.duracion_minutos
+                          )}
+                        </td>
+                        <td className="celda-paciente">{turno.nombre}</td>
+                        <td>{turno.prestacion || '-'}</td>
+                        <td>
+                          <span className={`badge aviso-${slugClase(turno.aviso)}`}>
+                            {turno.aviso}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                            }`}
+                          >
+                            {estaPagado
+                              ? `Pagó (${formatearMoneda(turno.valor)})`
+                              : `No pagó · ${turno.estado}`}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-agendar-slot btn-sm"
+                            disabled={ocupadaFilaTurno}
+                            onClick={() => abrirFichaClinica(turno)}
+                          >
+                            {tieneFicha ? 'Ver / Editar ✓' : 'Cargar ficha'}
                           </button>
                         </td>
                         <td className="celda-acciones">

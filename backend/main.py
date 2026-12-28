@@ -909,7 +909,37 @@ async def crear_turno(
         else None
     )
 
+    dni_limpio = payload.dni.strip().lower()
+    nombre_limpio = payload.nombre.strip().lower()
+
     with get_conn() as conn:
+        if ficha_json is None:
+            prev_ficha = None
+            if dni_limpio:
+                prev_ficha = conn.execute(
+                    """
+                    SELECT ficha_clinica FROM turnos
+                    WHERE LOWER(TRIM(COALESCE(dni, ''))) = ?
+                      AND ficha_clinica IS NOT NULL
+                    ORDER BY fecha DESC, hora DESC, id DESC
+                    LIMIT 1;
+                    """,
+                    (dni_limpio,),
+                ).fetchone()
+            elif nombre_limpio:
+                prev_ficha = conn.execute(
+                    """
+                    SELECT ficha_clinica FROM turnos
+                    WHERE LOWER(TRIM(nombre)) = ?
+                      AND ficha_clinica IS NOT NULL
+                    ORDER BY fecha DESC, hora DESC, id DESC
+                    LIMIT 1;
+                    """,
+                    (nombre_limpio,),
+                ).fetchone()
+            if prev_ficha and prev_ficha.get("ficha_clinica"):
+                ficha_json = prev_ficha["ficha_clinica"]
+
         cur = conn.execute(
             """
             INSERT INTO turnos (
@@ -1045,13 +1075,38 @@ async def guardar_ficha_clinica(
 ) -> Dict[str, Any]:
     ficha_json = json.dumps(payload.model_dump(), ensure_ascii=False)
     with get_conn() as conn:
-        existe = conn.execute("SELECT id FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
-        if not existe:
+        existente = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
+        if not existente:
             raise HTTPException(status_code=404, detail="Turno no encontrado.")
-        conn.execute(
-            "UPDATE turnos SET ficha_clinica = ?, editado_por_nombre = ? WHERE id = ?;",
-            (ficha_json, current_user["nombre"], turno_id),
-        )
+
+        dni_limpio = (existente.get("dni") or "").strip().lower()
+        nombre_limpio = (existente.get("nombre") or "").strip().lower()
+
+        if dni_limpio:
+            conn.execute(
+                """
+                UPDATE turnos
+                SET ficha_clinica = ?, editado_por_nombre = ?
+                WHERE LOWER(TRIM(COALESCE(dni, ''))) = ?;
+                """,
+                (ficha_json, current_user["nombre"], dni_limpio),
+            )
+        elif nombre_limpio:
+            conn.execute(
+                """
+                UPDATE turnos
+                SET ficha_clinica = ?, editado_por_nombre = ?
+                WHERE TRIM(COALESCE(dni, '')) = ''
+                  AND LOWER(TRIM(nombre)) = ?;
+                """,
+                (ficha_json, current_user["nombre"], nombre_limpio),
+            )
+        else:
+            conn.execute(
+                "UPDATE turnos SET ficha_clinica = ?, editado_por_nombre = ? WHERE id = ?;",
+                (ficha_json, current_user["nombre"], turno_id),
+            )
+
         conn.commit()
         row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
 
