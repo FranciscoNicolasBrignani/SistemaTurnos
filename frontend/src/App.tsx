@@ -214,11 +214,21 @@ type FilaFranja =
       ocupadoReal: boolean;
     };
 
+const normalizarDni = (dni?: string): string =>
+  (dni || '').replace(/\D+/g, '').trim();
+
+const normalizarTexto = (texto?: string): string =>
+  (texto || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
 const obtenerClavePaciente = (nombre?: string, dni?: string): string => {
-  const dniLimpio = (dni || '').trim().toLowerCase();
-  if (dniLimpio) return `dni:${dniLimpio}`;
-  const nombreLimpio = (nombre || '').trim().toLowerCase();
-  return nombreLimpio ? `nom:${nombreLimpio}` : '';
+  const dniNorm = normalizarDni(dni);
+  if (dniNorm) return `dni:${dniNorm}`;
+  const nombreNorm = normalizarTexto(nombre);
+  return nombreNorm ? `nom:${nombreNorm}` : '';
 };
 
 const formatearErrorApi = (detail: unknown, fallback: string): string => {
@@ -298,15 +308,6 @@ const formatearDuracion = (duracionMin: number): string => {
     return `${mins} minutos (${horasFormateadas})`;
   }
   return `${mins} minutos`;
-};
-
-const formatearDuracionDetalle = (duracionMin: number): string => {
-  const mins = duracionMin || 30;
-  const etiqueta = formatearDuracion(mins);
-  if (mins >= 60) {
-    return `${mins} minutos (${etiqueta})`;
-  }
-  return etiqueta;
 };
 
 const formatearFecha = (fechaISO: string): string => {
@@ -583,8 +584,11 @@ function App() {
     mes0: hoyDate.getMonth(),
   });
 
-  // Filtros de agenda
+  // Filtros de agenda (buscador escribible de pacientes)
   const [filtroPaciente, setFiltroPaciente] = useState<string>('');
+  const [filtroPacienteTexto, setFiltroPacienteTexto] = useState<string>('');
+  const [mostrarSugerenciasPaciente, setMostrarSugerenciasPaciente] = useState<boolean>(false);
+
   const [fechaTabla, setFechaTabla] = useState<string>(hoyISO);
   const [profesionalTabla, setProfesionalTabla] = useState<string>('TODOS');
   const [verTodasFechasProfesional, setVerTodasFechasProfesional] = useState<boolean>(false);
@@ -639,6 +643,8 @@ function App() {
     setProfesionales([]);
     setUsuariosAdmin([]);
     setFiltroPaciente('');
+    setFiltroPacienteTexto('');
+    setMostrarSugerenciasPaciente(false);
     setVerTodasFechasProfesional(false);
     setFiltroRecepcionista('TODOS');
     setAuthError(null);
@@ -1177,8 +1183,27 @@ function App() {
     );
   }, [turnos]);
 
+  const sugerenciasPacientes = useMemo(() => {
+    const texto = filtroPacienteTexto.trim();
+    if (!texto) return pacientesHistorial.slice(0, 12);
+    const textoNorm = normalizarTexto(texto);
+    const dniNorm = normalizarDni(texto);
+
+    return pacientesHistorial
+      .filter((p) => {
+        const matchNombre = normalizarTexto(p.nombre).includes(textoNorm);
+        const matchDni =
+          dniNorm.length > 0 && normalizarDni(p.dni).includes(dniNorm);
+        return matchNombre || matchDni;
+      })
+      .slice(0, 12);
+  }, [pacientesHistorial, filtroPacienteTexto]);
+
   const filtroPacienteClave = filtroPaciente.trim().toLowerCase();
-  const modoHistorialPaciente = filtroPacienteClave.length > 0;
+  const filtroTextoNorm = normalizarTexto(filtroPacienteTexto);
+  const filtroDniNorm = normalizarDni(filtroPacienteTexto);
+  const modoHistorialPaciente =
+    filtroPacienteClave.length > 0 || filtroTextoNorm.length > 0;
 
   const pacienteSeleccionadoHistorial = useMemo(
     () =>
@@ -1192,14 +1217,28 @@ function App() {
     ? pacienteSeleccionadoHistorial.dni
       ? `${pacienteSeleccionadoHistorial.nombre} (${pacienteSeleccionadoHistorial.dni})`
       : pacienteSeleccionadoHistorial.nombre
-    : filtroPaciente.trim();
+    : filtroPacienteTexto.trim();
+
+  const turnoCoincideConFiltroPaciente = useCallback(
+    (t: Turno): boolean => {
+      if (filtroPacienteClave) {
+        return obtenerClavePaciente(t.nombre, t.dni) === filtroPacienteClave;
+      }
+      if (!filtroTextoNorm) return true;
+      const matchNombre = normalizarTexto(t.nombre).includes(filtroTextoNorm);
+      const matchDni =
+        filtroDniNorm.length > 0 &&
+        normalizarDni(t.dni).includes(filtroDniNorm);
+      return matchNombre || matchDni;
+    },
+    [filtroPacienteClave, filtroTextoNorm, filtroDniNorm]
+  );
 
   const turnosHistorialPaciente = useMemo(() => {
     if (!modoHistorialPaciente) return [];
     return turnos
       .filter((t) => {
-        const claveTurno = obtenerClavePaciente(t.nombre, t.dni);
-        const coincidePaciente = claveTurno === filtroPacienteClave;
+        const coincidePaciente = turnoCoincideConFiltroPaciente(t);
         const mismoProf =
           profesionalTabla === 'TODOS' ||
           t.profesional.trim().toLowerCase() === profesionalTabla.toLowerCase();
@@ -1229,7 +1268,7 @@ function App() {
       });
   }, [
     modoHistorialPaciente,
-    filtroPacienteClave,
+    turnoCoincideConFiltroPaciente,
     turnos,
     profesionalTabla,
     filtroMedioPago,
@@ -1915,6 +1954,8 @@ function App() {
 
   const seleccionarSlotLibre = (slotHora: string) => {
     setFiltroPaciente('');
+    setFiltroPacienteTexto('');
+    setMostrarSugerenciasPaciente(false);
     setVerTodasFechasProfesional(false);
     setFecha(fechaTabla);
     setHora(slotHora);
@@ -2052,6 +2093,8 @@ function App() {
 
   const limpiarFiltros = () => {
     setFiltroPaciente('');
+    setFiltroPacienteTexto('');
+    setMostrarSugerenciasPaciente(false);
     setVerTodasFechasProfesional(false);
     setProfesionalTabla('TODOS');
     setFiltroMedioPago('TODOS');
@@ -3350,20 +3393,89 @@ function App() {
       </div>
 
       <div className="filtros-panel filtros-panel-4">
-        <div className="filtro-campo">
-          <label htmlFor="filtroPaciente">Paciente (todas las fechas)</label>
-          <select
-            id="filtroPaciente"
-            value={filtroPaciente}
-            onChange={(e) => setFiltroPaciente(e.target.value)}
-          >
-            <option value="">Todos los pacientes (por fecha)</option>
-            {pacientesHistorial.map((p) => (
-              <option key={p.clave} value={p.clave}>
-                {p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
-              </option>
-            ))}
-          </select>
+        <div className="filtro-campo" style={{ position: 'relative' }}>
+          <label htmlFor="filtroPaciente">Buscar paciente (nombre o DNI)</label>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <input
+              id="filtroPaciente"
+              type="text"
+              autoComplete="off"
+              placeholder="Escribí nombre o DNI para ver historial..."
+              value={filtroPacienteTexto}
+              onFocus={() => setMostrarSugerenciasPaciente(true)}
+              onBlur={() => {
+                window.setTimeout(() => setMostrarSugerenciasPaciente(false), 160);
+              }}
+              onChange={(e) => {
+                setFiltroPacienteTexto(e.target.value);
+                setFiltroPaciente('');
+                setMostrarSugerenciasPaciente(true);
+              }}
+            />
+            {(filtroPacienteTexto || filtroPaciente) && (
+              <button
+                type="button"
+                className="btn-sm btn-secundario"
+                onClick={() => {
+                  setFiltroPaciente('');
+                  setFiltroPacienteTexto('');
+                  setMostrarSugerenciasPaciente(false);
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+
+          {mostrarSugerenciasPaciente && sugerenciasPacientes.length > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '100%',
+                left: 0,
+                right: 0,
+                zIndex: 30,
+                background: '#fff',
+                border: '1px solid #cbd5e1',
+                borderRadius: '6px',
+                maxHeight: '240px',
+                overflowY: 'auto',
+                boxShadow: '0 8px 20px rgba(0,0,0,0.12)',
+              }}
+            >
+              {sugerenciasPacientes.map((p) => (
+                <button
+                  key={p.clave}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setFiltroPaciente(p.clave);
+                    setFiltroPacienteTexto(
+                      p.dni ? `${p.nombre} (${p.dni})` : p.nombre
+                    );
+                    setMostrarSugerenciasPaciente(false);
+                  }}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    width: '100%',
+                    padding: '8px 10px',
+                    textAlign: 'left',
+                    border: 'none',
+                    borderBottom: '1px solid #f1f5f9',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>
+                    <strong>{p.nombre}</strong>
+                    {p.dni ? ` · DNI ${p.dni}` : ''}
+                  </span>
+                  <small>{p.cantidad} turno(s)</small>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="filtro-campo">
@@ -3814,19 +3926,19 @@ function App() {
                       <td className="celda-paciente">{p.nombre}</td>
                       <td>{p.especialidad || '-'}</td>
                       <td>{p.telefono || '-'}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn-sm btn-ver-calendario"
-                          onClick={() => abrirCalendarioProfesional(p)}
-                        >
-                          {profesionalCalendarioId === p.id
-                            ? 'Ocultar calendario'
-                            : `Ver calendario (${cantDias})`}
-                        </button>
-                      </td>
+                      <td>{cantDias} día(s)</td>
                       <td className="celda-acciones">
                         <div className="celda-acciones-inner">
+                          <button
+                            type="button"
+                            className="btn-ver-calendario btn-sm"
+                            disabled={ocupadaFilaProf}
+                            onClick={() => abrirCalendarioProfesional(p)}
+                          >
+                            {profesionalCalendarioId === p.id
+                              ? 'Ocultar calendario'
+                              : 'Ver calendario'}
+                          </button>
                           <button
                             type="button"
                             className="btn-editar btn-sm"
@@ -3841,9 +3953,7 @@ function App() {
                             disabled={ocupadaFilaProf}
                             onClick={() => eliminarProfesional(p.id)}
                           >
-                            {idsOcupados.has(`borrar-profesional-${p.id}`)
-                              ? 'Eliminando...'
-                              : 'Eliminar'}
+                            Eliminar
                           </button>
                         </div>
                       </td>
@@ -3855,11 +3965,10 @@ function App() {
           </div>
 
           {profesionalViendoCalendario && (
-            <div className="calendario-contenedor calendario-vista-prof">
+            <div className="calendario-contenedor">
               <div className="calendario-top">
                 <span className="calendario-titulo">
-                  Días de trabajo de{' '}
-                  <strong>{profesionalViendoCalendario.nombre}</strong>
+                  Calendario de {profesionalViendoCalendario.nombre}
                 </span>
                 <div className="calendario-controles">
                   <button
@@ -3890,16 +3999,6 @@ function App() {
                     Mes siguiente ›
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn-sm btn-limpiar-filtros"
-                  onClick={() => {
-                    setProfesionalCalendarioId(null);
-                    setFechaConsultadaProf(null);
-                  }}
-                >
-                  Cerrar
-                </button>
               </div>
 
               <div className="calendario-grilla">
@@ -3911,29 +4010,22 @@ function App() {
 
                 {celdasVistaProf.map((celda, idx) => {
                   if (!celda.dia || !celda.fechaISO) {
-                    return (
-                      <div
-                        key={`vista-vacio-${idx}`}
-                        className="calendario-celda vacia"
-                      />
-                    );
+                    return <div key={`v-vacio-${idx}`} className="calendario-celda vacia" />;
                   }
-
-                  const franjasDia =
+                  const franjas =
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
                       celda.fechaISO
-                    ];
-                  const trabajaEseDia = Boolean(franjasDia && franjasDia.length > 0);
-                  const esSeleccionado = fechaConsultadaProf === celda.fechaISO;
+                    ] || [];
+                  const activo = fechaConsultadaProf === celda.fechaISO;
 
                   return (
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-lectura ${
-                        trabajaEseDia ? 'dia-trabaja-verde' : ''
-                      } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
-                      onClick={() => setFechaConsultadaProf(celda.fechaISO!)}
+                      className={`calendario-celda dia-btn ${
+                        franjas.length > 0 ? 'seleccionado' : ''
+                      } ${activo ? 'dia-activo-editor' : ''}`}
+                      onClick={() => setFechaConsultadaProf(celda.fechaISO)}
                     >
                       {celda.dia}
                     </button>
@@ -3942,13 +4034,15 @@ function App() {
               </div>
 
               {fechaConsultadaProf && (
-                <div className="detalle-dia-consulta">
-                  <strong>{formatearFecha(fechaConsultadaProf)}:</strong>{' '}
-                  {formatearFranjasDia(
-                    profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                      fechaConsultadaProf
-                    ]
-                  )}
+                <div className="panel-franjas-dia">
+                  <strong>
+                    {formatearFecha(fechaConsultadaProf)}:{' '}
+                    {formatearFranjasDia(
+                      profesionalViendoCalendario.disponibilidad_por_fecha?.[
+                        fechaConsultadaProf
+                      ]
+                    )}
+                  </strong>
                 </div>
               )}
             </div>
@@ -3956,167 +4050,43 @@ function App() {
         </section>
       )}
 
-      {/* MODAL VER TURNO */}
+      {/* MODAL VER DETALLE */}
       {turnoViendoDetalle && (
-        <div className="modal-overlay">
-          <div className="modal-content detalle-turno-modal">
-            <h3>Detalle del Turno</h3>
-            <div className="detalle-turno-lista">
-              <div className="detalle-turno-item">
-                <strong>Nombre del paciente:</strong>
-                <span>{turnoViendoDetalle.nombre}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Teléfono:</strong>
-                <span>{turnoViendoDetalle.telefono || '-'}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Fecha del turno:</strong>
-                <span>{formatearFecha(turnoViendoDetalle.fecha)}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Horario del turno:</strong>
-                <span>
-                  {formatearRangoHorario(
-                    turnoViendoDetalle.hora,
-                    turnoViendoDetalle.duracion_minutos
-                  )}
-                </span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Profesional:</strong>
-                <span>{turnoViendoDetalle.profesional || '-'}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Asunto (motivo de consulta):</strong>
-                <span>{turnoViendoDetalle.prestacion || '-'}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Duración de la consulta:</strong>
-                <span>
-                  {formatearDuracionDetalle(turnoViendoDetalle.duracion_minutos)}
-                </span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Valor de la consulta ($):</strong>
-                <span>{formatearMoneda(turnoViendoDetalle.valor)}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Pago al profesional ($):</strong>
-                <span>{formatearMoneda(turnoViendoDetalle.pago_profesional)}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Medio de pago:</strong>
-                <span>
-                  {turnoViendoDetalle.estado === 'Pago'
-                    ? turnoViendoDetalle.medio_pago
-                    : 'No pagó'}
-                </span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Estado / pago:</strong>
-                <span>{turnoViendoDetalle.estado}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Aviso:</strong>
-                <span>{turnoViendoDetalle.aviso}</span>
-              </div>
-              {esAdmin && (
-                <>
-                  <div className="detalle-turno-item">
-                    <strong>Anotado por:</strong>
-                    <span>{turnoViendoDetalle.creado_por_nombre || 'Sin registro'}</span>
-                  </div>
-                  {turnoViendoDetalle.editado_por_nombre && (
-                    <div className="detalle-turno-item">
-                      <strong>Última edición por:</strong>
-                      <span>{turnoViendoDetalle.editado_por_nombre}</span>
-                    </div>
-                  )}
-                </>
+        <div className="modal-backdrop">
+          <div className="modal-contenido">
+            <h3>Detalle del turno</h3>
+            <p>
+              <strong>Paciente:</strong> {turnoViendoDetalle.nombre}
+            </p>
+            <p>
+              <strong>DNI:</strong> {turnoViendoDetalle.dni || '-'}
+            </p>
+            <p>
+              <strong>Teléfono:</strong> {turnoViendoDetalle.telefono || '-'}
+            </p>
+            <p>
+              <strong>Fecha y hora:</strong>{' '}
+              {formatearFecha(turnoViendoDetalle.fecha)} ·{' '}
+              {formatearRangoHorario(
+                turnoViendoDetalle.hora,
+                turnoViendoDetalle.duracion_minutos
               )}
-              <div className="detalle-turno-item detalle-turno-observaciones">
-                <strong>Observaciones:</strong>
-                <span>
-                  {turnoViendoDetalle.observaciones?.trim()
-                    ? turnoViendoDetalle.observaciones
-                    : 'Sin observaciones'}
-                </span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>DNI:</strong>
-                <span>{turnoViendoDetalle.dni?.trim() || '-'}</span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Fecha de nacimiento:</strong>
-                <span>
-                  {turnoViendoDetalle.fecha_nacimiento
-                    ? formatearFecha(turnoViendoDetalle.fecha_nacimiento)
-                    : '-'}
-                </span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Edad del cliente:</strong>
-                <span>
-                  {(() => {
-                    const ed =
-                      calcularEdad(turnoViendoDetalle.fecha_nacimiento) ??
-                      turnoViendoDetalle.edad;
-                    return ed !== null && ed !== undefined ? `${ed} años` : '-';
-                  })()}
-                </span>
-              </div>
-              <div className="detalle-turno-item">
-                <strong>Obra social:</strong>
-                <span>{turnoViendoDetalle.tiene_obra_social ? 'Sí' : 'No'}</span>
-              </div>
-              {turnoViendoDetalle.tiene_obra_social && (
-                <>
-                  <div className="detalle-turno-item">
-                    <strong>Nombre de la obra social:</strong>
-                    <span>{turnoViendoDetalle.obra_social?.trim() || '-'}</span>
-                  </div>
-                  <div className="detalle-turno-item">
-                    <strong>Plan:</strong>
-                    <span>{turnoViendoDetalle.plan?.trim() || '-'}</span>
-                  </div>
-                  <div className="detalle-turno-item">
-                    <strong>N° de afiliado:</strong>
-                    <span>{turnoViendoDetalle.nro_afiliado?.trim() || '-'}</span>
-                  </div>
-                  <div className="detalle-turno-item">
-                    <strong>Dirección de la obra social:</strong>
-                    <span>
-                      {turnoViendoDetalle.direccion_obra_social?.trim() || '-'}
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-
+            </p>
+            <p>
+              <strong>Profesional:</strong> {turnoViendoDetalle.profesional}
+            </p>
+            <p>
+              <strong>Asunto:</strong> {turnoViendoDetalle.prestacion || '-'}
+            </p>
+            <p>
+              <strong>Valor:</strong> {formatearMoneda(turnoViendoDetalle.valor)} ·{' '}
+              <strong>Estado:</strong> {turnoViendoDetalle.estado}
+            </p>
+            <p>
+              <strong>Observaciones:</strong>{' '}
+              {turnoViendoDetalle.observaciones || '-'}
+            </p>
             <div className="modal-botones">
-              <button
-                type="button"
-                className="btn-agendar-slot"
-                onClick={() => {
-                  const actual = turnoViendoDetalle;
-                  setTurnoViendoDetalle(null);
-                  abrirFichaClinica(actual);
-                }}
-              >
-                Abrir ficha
-              </button>
-              <button
-                type="button"
-                className="btn-editar"
-                onClick={() => {
-                  const actual = turnoViendoDetalle;
-                  setTurnoViendoDetalle(null);
-                  abrirEditor(actual);
-                }}
-              >
-                Editar turno
-              </button>
               <button
                 type="button"
                 className="btn-cancelar"
@@ -4131,483 +4101,190 @@ function App() {
 
       {/* MODAL EDITAR TURNO */}
       {modalAbierto && turnoEditando && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h3>Editar Turno</h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                editarTurno(turnoEditando.id);
-              }}
-            >
-              <div className="modal-campo">
-                <label>Paciente</label>
-                <input
-                  type="text"
-                  value={turnoEditando.nombre}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({ ...turnoEditando, nombre: e.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="modal-campo">
-                <label>DNI</label>
-                <input
-                  type="text"
-                  placeholder="Ej: 35123456"
-                  value={turnoEditando.dni || ''}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({ ...turnoEditando, dni: e.target.value })
-                  }
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Fecha de nacimiento del cliente</label>
-                <input
-                  type="date"
-                  max={hoyISO}
-                  value={turnoEditando.fecha_nacimiento || ''}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) => {
-                    const fNac = e.target.value;
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      fecha_nacimiento: fNac,
-                      edad: calcularEdad(fNac),
-                    });
-                  }}
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Edad del cliente</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={(() => {
-                    const ed =
-                      calcularEdad(turnoEditando.fecha_nacimiento) ??
-                      turnoEditando.edad;
-                    return ed !== null && ed !== undefined ? `${ed} años` : '-';
-                  })()}
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Teléfono</label>
-                <input
-                  type="text"
-                  value={turnoEditando.telefono}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({ ...turnoEditando, telefono: e.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Fecha</label>
-                <input
-                  type="date"
-                  value={turnoEditando.fecha}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) => {
-                    setTurnoEditando({ ...turnoEditando, fecha: e.target.value });
-                    if (mensajeError) setMensajeError(null);
-                  }}
-                  required
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Hora de inicio</label>
-                <input
-                  type="time"
-                  value={turnoEditando.hora}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) => {
-                    setTurnoEditando({ ...turnoEditando, hora: e.target.value });
-                    if (mensajeError) setMensajeError(null);
-                  }}
-                  required
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Duración</label>
-                <select
-                  value={turnoEditando.duracion_minutos || 30}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      duracion_minutos: Number(e.target.value),
-                    })
-                  }
-                >
-                  {DURACIONES_OPCIONES.map((op) => (
-                    <option key={op.minutos} value={op.minutos}>
-                      {op.etiqueta}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="modal-campo">
-                <label>Profesional</label>
-                <select
-                  value={turnoEditando.profesional}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) => {
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      profesional: e.target.value,
-                    });
-                    if (mensajeError) setMensajeError(null);
-                  }}
-                  required
-                >
-                  <option value="">Seleccioná un profesional registrado</option>
-                  {profesionalesRegistradosNombres.map((prof) => (
-                    <option key={prof} value={prof}>
-                      {prof}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="modal-campo">
-                <label>Asunto (prestación)</label>
-                <input
-                  type="text"
-                  value={turnoEditando.prestacion}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({ ...turnoEditando, prestacion: e.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Valor de la consulta ($)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={turnoEditando.valor}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      valor: Number(e.target.value),
-                    })
-                  }
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Pago al profesional ($)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={turnoEditando.pago_profesional}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      pago_profesional: Number(e.target.value),
-                    })
-                  }
-                />
-              </div>
-              <div className="modal-campo">
-                <label>Medio de pago</label>
-                <select
-                  className={`select-coloreado select-pago-${slugClase(
-                    turnoEditando.medio_pago
-                  )}`}
-                  value={turnoEditando.medio_pago}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      medio_pago: e.target.value as MedioPago,
-                    })
-                  }
-                >
-                  {MEDIOS_PAGO.map((opcion) => (
-                    <option key={opcion} value={opcion}>
-                      {opcion}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="modal-campo">
-                <label>Estado</label>
-                <select
-                  className={`select-coloreado select-estado-${slugClase(
-                    turnoEditando.estado
-                  )}`}
-                  value={turnoEditando.estado}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      estado: e.target.value as EstadoTurno,
-                    })
-                  }
-                >
-                  {ESTADOS.map((opcion) => (
-                    <option key={opcion} value={opcion}>
-                      {opcion}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="modal-campo">
-                <label>Aviso</label>
-                <select
-                  className={`select-coloreado select-aviso-${slugClase(
-                    turnoEditando.aviso
-                  )}`}
-                  value={turnoEditando.aviso}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      aviso: e.target.value as AvisoTurno,
-                    })
-                  }
-                >
-                  {AVISOS_TODOS.map((opcion) => (
-                    <option key={opcion} value={opcion}>
-                      {opcion}
-                    </option>
-                  ))}
-                </select>
-              </div>
+        <div className="modal-backdrop">
+          <div className="modal-contenido">
+            <h3>Editar turno</h3>
 
-              <div className="modal-campo campo-checkbox">
-                <label htmlFor="editar-tiene-obra-social">
-                  <input
-                    id="editar-tiene-obra-social"
-                    type="checkbox"
-                    checked={Boolean(turnoEditando.tiene_obra_social)}
-                    disabled={guardandoEdicionTurno}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setTurnoEditando({
-                        ...turnoEditando,
-                        tiene_obra_social: checked,
-                        obra_social: checked ? turnoEditando.obra_social ?? '' : null,
-                        plan: checked ? turnoEditando.plan ?? '' : null,
-                        nro_afiliado: checked ? turnoEditando.nro_afiliado ?? '' : null,
-                        direccion_obra_social: checked
-                          ? turnoEditando.direccion_obra_social ?? ''
-                          : null,
-                      });
-                    }}
-                  />
-                  Tiene obra social
-                </label>
+            <div className="modal-campo">
+              <label>Paciente</label>
+              <input
+                type="text"
+                value={turnoEditando.nombre}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, nombre: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>DNI</label>
+              <input
+                type="text"
+                value={turnoEditando.dni || ''}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, dni: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Teléfono</label>
+              <input
+                type="text"
+                value={turnoEditando.telefono}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, telefono: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Fecha</label>
+              <input
+                type="date"
+                value={turnoEditando.fecha}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, fecha: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Hora</label>
+              <input
+                type="time"
+                value={turnoEditando.hora}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, hora: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Profesional</label>
+              <select
+                value={turnoEditando.profesional}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    profesional: e.target.value,
+                  })
+                }
+              >
+                {profesionalesFiltroUnicos.map((prof) => (
+                  <option key={prof} value={prof}>
+                    {prof}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="modal-campo">
+              <label>Estado</label>
+              <select
+                value={turnoEditando.estado}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    estado: e.target.value as EstadoTurno,
+                  })
+                }
+              >
+                {ESTADOS.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="modal-campo">
+              <label>Aviso</label>
+              <select
+                value={turnoEditando.aviso}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    aviso: e.target.value as AvisoTurno,
+                  })
+                }
+              >
+                {AVISOS_TODOS.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {mensajeError && (
+              <div className={claseMensajeError} role="alert">
+                {mensajeError}
               </div>
+            )}
 
-              {turnoEditando.tiene_obra_social && (
-                <div className="grupo-obra-social">
-                  <div className="modal-campo">
-                    <label>Nombre de la obra social</label>
-                    <input
-                      type="text"
-                      placeholder="Ej: OSDE"
-                      value={turnoEditando.obra_social || ''}
-                      disabled={guardandoEdicionTurno}
-                      onChange={(e) =>
-                        setTurnoEditando({
-                          ...turnoEditando,
-                          obra_social: e.target.value,
-                        })
-                      }
-                      required
-                    />
-                  </div>
-                  <div className="modal-campo">
-                    <label>Plan</label>
-                    <input
-                      type="text"
-                      placeholder="Ej: 210"
-                      value={turnoEditando.plan || ''}
-                      disabled={guardandoEdicionTurno}
-                      onChange={(e) =>
-                        setTurnoEditando({
-                          ...turnoEditando,
-                          plan: e.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="modal-campo">
-                    <label>N° de afiliado</label>
-                    <input
-                      type="text"
-                      placeholder="Ej: 123456789/01"
-                      value={turnoEditando.nro_afiliado || ''}
-                      disabled={guardandoEdicionTurno}
-                      onChange={(e) =>
-                        setTurnoEditando({
-                          ...turnoEditando,
-                          nro_afiliado: e.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="modal-campo">
-                    <label>Dirección de la obra social</label>
-                    <input
-                      type="text"
-                      placeholder="Ej: Av. Colón 2450, piso 2"
-                      value={turnoEditando.direccion_obra_social || ''}
-                      disabled={guardandoEdicionTurno}
-                      onChange={(e) =>
-                        setTurnoEditando({
-                          ...turnoEditando,
-                          direccion_obra_social: e.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="modal-campo">
-                <label>Observaciones</label>
-                <textarea
-                  rows={3}
-                  value={turnoEditando.observaciones || ''}
-                  disabled={guardandoEdicionTurno}
-                  onChange={(e) =>
-                    setTurnoEditando({
-                      ...turnoEditando,
-                      observaciones: e.target.value,
-                    })
-                  }
-                />
-              </div>
-
-              {mensajeError && (
-                <div className={claseMensajeError} role="alert">
-                  {mensajeError}
-                </div>
-              )}
-
-              <div className="modal-botones">
-                <button
-                  type="button"
-                  className="btn-cancelar"
-                  disabled={guardandoEdicionTurno}
-                  onClick={() => {
-                    setModalAbierto(false);
-                    setTurnoEditando(null);
-                    setMensajeError(null);
-                  }}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="btn-guardar"
-                  disabled={guardandoEdicionTurno}
-                >
-                  {guardandoEdicionTurno ? 'Guardando...' : 'Guardar'}
-                </button>
-              </div>
-            </form>
+            <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-cancelar"
+                disabled={guardandoEdicionTurno}
+                onClick={() => {
+                  setModalAbierto(false);
+                  setTurnoEditando(null);
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-guardar"
+                disabled={guardandoEdicionTurno}
+                onClick={() => editarTurno(turnoEditando.id)}
+              >
+                {guardandoEdicionTurno ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* MODAL FICHA ODONTOLÓGICA (DENTAL AXIS) */}
+      {/* MODAL FICHA ODONTOLÓGICA */}
       {turnoFicha && (
-        <div className="modal-overlay">
-          <div className="modal-content ficha-modal">
-            <div className="ficha-header">
-              <div>
-                <h3>DENTAL AXIS · Ficha Odontológica</h3>
-                <small>Dirección: Moreno 3324 · Teléfono: 2236970201</small>
-              </div>
-              <button
-                type="button"
-                className="btn-sm btn-secundario"
-                onClick={() => window.print()}
-              >
-                Imprimir / PDF
-              </button>
-            </div>
+        <div className="modal-backdrop">
+          <div className="modal-contenido modal-ficha">
+            <h3>Ficha odontológica · {turnoFicha.nombre}</h3>
 
-            <div className="ficha-datos-paciente">
-              <div>
-                <strong>Paciente:</strong> {turnoFicha.nombre}
+            <div className="odontograma-grid">
+              <div className="arcada-fila">
+                {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
+                {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
               </div>
-              <div>
-                <strong>DNI:</strong> {turnoFicha.dni || '-'}
+              <div className="arcada-fila">
+                {DIENTES_NINOS_SUP_DER.map(renderDiente)}
+                {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
               </div>
-              <div>
-                <strong>Obra Social / Prepaga:</strong>{' '}
-                {turnoFicha.tiene_obra_social
-                  ? turnoFicha.obra_social || '-'
-                  : 'Particular'}
+              <div className="arcada-fila">
+                {DIENTES_NINOS_INF_DER.map(renderDiente)}
+                {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
               </div>
-              <div>
-                <strong>N° Afiliado:</strong>{' '}
-                {turnoFicha.tiene_obra_social
-                  ? turnoFicha.nro_afiliado || '-'
-                  : '-'}
-              </div>
-            </div>
-
-            <h4>ODONTOGRAMA</h4>
-            <p className="ficha-leyenda">
-              Tocá cada cara del diente para alternar: <strong>Blanco</strong> (sano) ·{' '}
-              <span style={{ color: '#e53935' }}>Rojo</span> (caries) ·{' '}
-              <span style={{ color: '#1e88e5' }}>Azul</span> (arreglado) ·{' '}
-              <span style={{ color: '#616161' }}>Gris</span> (ausente)
-            </p>
-
-            <div className="odontograma-bloque">
-              <div className="odontograma-fila">
-                <div className="cuadrante">
-                  {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
-                </div>
-                <div className="cuadrante">
-                  {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
-                </div>
-              </div>
-              <div className="odontograma-fila">
-                <div className="cuadrante">
-                  {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
-                </div>
-                <div className="cuadrante">
-                  {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
-                </div>
-              </div>
-              <div className="odontograma-fila">
-                <div className="cuadrante">
-                  {DIENTES_NINOS_SUP_DER.map(renderDiente)}
-                </div>
-                <div className="cuadrante">
-                  {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
-                </div>
-              </div>
-              <div className="odontograma-fila">
-                <div className="cuadrante">
-                  {DIENTES_NINOS_INF_DER.map(renderDiente)}
-                </div>
-                <div className="cuadrante">
-                  {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
-                </div>
+              <div className="arcada-fila">
+                {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
+                {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
               </div>
             </div>
 
             <div className="modal-campo">
-              <label>Diagnóstico</label>
+              <label>Diagnóstico:</label>
               <textarea
-                rows={3}
+                rows={2}
                 value={fichaDraft.diagnostico}
                 disabled={guardandoFicha}
                 onChange={(e) =>
