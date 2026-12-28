@@ -1022,17 +1022,16 @@ td.celda-acciones {
   cursor: pointer;
 }
 
-
-/* === HISTORIAL: FICHAS ODONTOLÓGICAS CARGADAS === */
-.historial-fichas-grid {
+/* === FICHAS ODONTOLÓGICAS CARGADAS (SIN CLASES PROPIAS EN EL JSX) === */
+section.seccion-profesionales > .seccion-turnos-header + div {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
   gap: 16px;
   margin: 12px 0 22px;
 }
 
-.historial-ficha-card {
-  position: relative;
+/* Cada tarjeta de ficha (evita agarrar el contenedor de la tabla de turnos) */
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) {
   background: #ffffff;
   border: 1px solid #dfe6ee;
   border-left: 4px solid #0f766e;
@@ -1045,14 +1044,15 @@ td.celda-acciones {
   transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
-.historial-ficha-card:hover {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p):hover {
   transform: translateY(-2px);
   border-color: #cbd5e1;
   border-left-color: #0d9488;
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
 
-.historial-ficha-top {
+/* Encabezado de cada ficha: fecha + profesional + botón */
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -1061,18 +1061,18 @@ td.celda-acciones {
   border-bottom: 1px solid #eef2f6;
 }
 
-.historial-ficha-top > div {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child > div {
   font-size: 0.94rem;
   color: #334155;
   line-height: 1.35;
 }
 
-.historial-ficha-top strong {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child strong {
   color: #0f172a;
   font-weight: 700;
 }
 
-.historial-ficha-top .btn-agendar-slot.btn-sm {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
   flex-shrink: 0;
   white-space: nowrap;
   border-radius: 8px;
@@ -1081,13 +1081,14 @@ td.celda-acciones {
   font-weight: 600;
 }
 
-.historial-ficha-meta {
+/* Chips de metadatos: piezas marcadas y matrícula */
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.historial-ficha-meta > span {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) > span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1100,12 +1101,13 @@ td.celda-acciones {
   line-height: 1.2;
 }
 
-.historial-ficha-meta strong {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) strong {
   color: #0f172a;
   font-weight: 600;
 }
 
-.historial-ficha-card p {
+/* Diagnóstico y notas */
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p {
   margin: 0;
   font-size: 0.88rem;
   line-height: 1.5;
@@ -1117,7 +1119,7 @@ td.celda-acciones {
   overflow-wrap: anywhere;
 }
 
-.historial-ficha-card p strong {
+section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p strong {
   display: block;
   font-size: 0.74rem;
   text-transform: uppercase;
@@ -1127,34 +1129,34 @@ td.celda-acciones {
 }
 
 @media (max-width: 600px) {
-  .historial-fichas-grid {
+  section.seccion-profesionales > .seccion-turnos-header + div {
     grid-template-columns: 1fr;
     gap: 12px;
   }
 
-  .historial-ficha-top {
+  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .historial-ficha-top .btn-agendar-slot.btn-sm {
+  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
     width: 100%;
     text-align: center;
   }
 }
 
 @media print {
-  .historial-fichas-grid {
+  section.seccion-profesionales > .seccion-turnos-header + div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
-  .historial-ficha-card {
+  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) {
     box-shadow: none;
     break-inside: avoid;
   }
 
-  .historial-ficha-top .btn-agendar-slot {
+  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
     display: none;
   }
 }
