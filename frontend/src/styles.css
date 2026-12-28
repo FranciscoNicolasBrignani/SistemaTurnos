@@ -351,7 +351,7 @@ button:active:not(:disabled) {
   background-color: #cbd5e1;
 }
 
-/* Tablas Turno Mañana / Turno Tarde / Historial */
+/* Tablas Turno Mañana / Turno Tarde */
 .franja-bloque {
   background-color: var(--bg-card);
   border-radius: var(--radius);
@@ -378,12 +378,10 @@ button:active:not(:disabled) {
 .tabla-wrapper {
   width: 100%;
   overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
 }
 
 .tabla-turnos {
   width: 100%;
-  min-width: 820px;
   border-collapse: collapse;
   font-size: 0.88rem;
 }
@@ -401,23 +399,6 @@ button:active:not(:disabled) {
   font-weight: 700;
   color: var(--text-main);
   white-space: nowrap;
-}
-
-/* Columna Ficha: evita que "Ver / Editar ✓" se parta en varias líneas */
-.tabla-turnos th:nth-child(7),
-.tabla-turnos td:nth-child(7) {
-  min-width: 132px;
-  white-space: nowrap;
-}
-
-.tabla-turnos td:nth-child(7) .btn-agendar-slot.btn-sm {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  white-space: nowrap;
-  flex-shrink: 0;
-  line-height: 1.15;
 }
 
 .fila-libre {
@@ -1041,143 +1022,10 @@ td.celda-acciones {
   cursor: pointer;
 }
 
-/* === FICHAS ODONTOLÓGICAS CARGADAS (SIN CLASES PROPIAS EN EL JSX) === */
-section.seccion-profesionales > .seccion-turnos-header + div {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-  gap: 16px;
-  margin: 12px 0 22px;
-}
 
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) {
-  background: #ffffff;
-  border: 1px solid #dfe6ee;
-  border-left: 4px solid #0f766e;
-  border-radius: 12px;
-  padding: 16px 18px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p):hover {
-  transform: translateY(-2px);
-  border-color: #cbd5e1;
-  border-left-color: #0d9488;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #eef2f6;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child > div {
-  font-size: 0.94rem;
-  color: #334155;
-  line-height: 1.35;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child strong {
-  color: #0f172a;
-  font-weight: 700;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
-  flex-shrink: 0;
-  white-space: nowrap;
-  border-radius: 8px;
-  padding: 6px 11px;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #e2e8f0;
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 0.79rem;
-  line-height: 1.2;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:nth-child(2) strong {
-  color: #0f172a;
-  font-weight: 600;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p {
-  margin: 0;
-  font-size: 0.88rem;
-  line-height: 1.5;
-  color: #475569;
-  background: #f8fafc;
-  border: 1px solid #edf2f7;
-  border-radius: 8px;
-  padding: 9px 11px;
-  overflow-wrap: anywhere;
-}
-
-section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > p strong {
-  display: block;
-  font-size: 0.74rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #0f766e;
-  margin-bottom: 2px;
-}
-
-@media (max-width: 600px) {
-  section.seccion-profesionales > .seccion-turnos-header + div {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-
-  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
-    width: 100%;
-    text-align: center;
-  }
-}
 
 @media (max-width: 560px) {
   .formulario {
     grid-template-columns: 1fr;
-  }
-}
-
-@media print {
-  section.seccion-profesionales > .seccion-turnos-header + div {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) {
-    box-shadow: none;
-    break-inside: avoid;
-  }
-
-  section.seccion-profesionales > .seccion-turnos-header + div > div:has(> p) > div:first-child button {
-    display: none;
   }
 }
