@@ -1023,6 +1023,142 @@ td.celda-acciones {
 }
 
 
+/* === HISTORIAL: FICHAS ODONTOLÓGICAS CARGADAS === */
+.historial-fichas-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 16px;
+  margin: 12px 0 22px;
+}
+
+.historial-ficha-card {
+  position: relative;
+  background: #ffffff;
+  border: 1px solid #dfe6ee;
+  border-left: 4px solid #0f766e;
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.historial-ficha-card:hover {
+  transform: translateY(-2px);
+  border-color: #cbd5e1;
+  border-left-color: #0d9488;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+}
+
+.historial-ficha-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #eef2f6;
+}
+
+.historial-ficha-top > div {
+  font-size: 0.94rem;
+  color: #334155;
+  line-height: 1.35;
+}
+
+.historial-ficha-top strong {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.historial-ficha-top .btn-agendar-slot.btn-sm {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.historial-ficha-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.historial-ficha-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.79rem;
+  line-height: 1.2;
+}
+
+.historial-ficha-meta strong {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.historial-ficha-card p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #edf2f7;
+  border-radius: 8px;
+  padding: 9px 11px;
+  overflow-wrap: anywhere;
+}
+
+.historial-ficha-card p strong {
+  display: block;
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #0f766e;
+  margin-bottom: 2px;
+}
+
+@media (max-width: 600px) {
+  .historial-fichas-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .historial-ficha-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .historial-ficha-top .btn-agendar-slot.btn-sm {
+    width: 100%;
+    text-align: center;
+  }
+}
+
+@media print {
+  .historial-fichas-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .historial-ficha-card {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+
+  .historial-ficha-top .btn-agendar-slot {
+    display: none;
+  }
+}
+
 
 @media (max-width: 560px) {
   .formulario {
