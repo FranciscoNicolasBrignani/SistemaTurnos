@@ -1131,22 +1131,22 @@ function App() {
     );
   }, [turnos]);
 
-  const filtroPacienteNormalizado = filtroPaciente
-    .trim()
-    .replace(/\s*\([^)]*\)\s*$/, '')
-    .toLowerCase();
-  const modoHistorialPaciente = filtroPacienteNormalizado.length > 0;
+    const filtroPacienteClave = filtroPaciente.trim();
+  const modoHistorialPaciente = filtroPacienteClave.length > 0;
 
   const turnosHistorialPaciente = useMemo(() => {
     if (!modoHistorialPaciente) return [];
     return turnos
       .filter((t) => {
-        const coincideNombre = (t.nombre || '')
-          .toLowerCase()
-          .includes(filtroPacienteNormalizado);
-        const coincideDni = (t.dni || '')
-          .toLowerCase()
-          .includes(filtroPacienteNormalizado);
+        const dniTurno = (t.dni || '').trim().toLowerCase();
+        const nombreTurno = (t.nombre || '').trim().toLowerCase();
+        const claveTurno = dniTurno
+          ? `dni:${dniTurno}`
+          : nombreTurno
+            ? `nom:${nombreTurno}`
+            : '';
+
+        const coincidePaciente = claveTurno === filtroPacienteClave.toLowerCase();
         const mismoProf =
           profesionalTabla === 'TODOS' ||
           t.profesional.trim().toLowerCase() === profesionalTabla.toLowerCase();
@@ -1159,9 +1159,9 @@ function App() {
           !esAdmin ||
           filtroRecepcionista === 'TODOS' ||
           (t.creado_por_nombre || '').trim().toLowerCase() ===
-          filtroRecepcionista.toLowerCase();
+            filtroRecepcionista.toLowerCase();
         return (
-          (coincideNombre || coincideDni) &&
+          coincidePaciente &&
           mismoProf &&
           coincideMedio &&
           coincideEstado &&
@@ -1176,8 +1176,8 @@ function App() {
       });
   }, [
     modoHistorialPaciente,
+    filtroPacienteClave,
     turnos,
-    filtroPacienteNormalizado,
     profesionalTabla,
     filtroMedioPago,
     filtroEstado,
@@ -1185,6 +1185,7 @@ function App() {
     esAdmin,
     filtroRecepcionista,
   ]);
+
 
   const buscarProfesionalRegistrado = (nombreProf: string): Profesional | undefined => {
     const limpio = nombreProf.trim().toLowerCase();
