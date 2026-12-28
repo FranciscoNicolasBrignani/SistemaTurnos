@@ -1028,7 +1028,7 @@ td.celda-acciones {
   }
 }
 
-/* === FICHAS ODONTOLÓGICAS CARGADAS (CON CLASES DEL JSX) === */
+/* === FICHAS ODONTOLÓGICAS CARGADAS === */
 .historial-fichas-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));

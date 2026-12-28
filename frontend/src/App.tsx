@@ -3234,24 +3234,20 @@ function App() {
 
       <div className="filtros-panel filtros-panel-4">
         <div className="filtro-campo">
-          <label htmlFor="filtroPaciente">Paciente (todas las fechas)</label>
-          <input
-            id="filtroPaciente"
-            list="listaPacientesHistorial"
-            type="text"
-            placeholder="Buscar por nombre o DNI..."
-            value={filtroPaciente}
-            onChange={(e) => setFiltroPaciente(e.target.value)}
-          />
-          <datalist id="listaPacientesHistorial">
-            {pacientesHistorial.map((p) => (
-              <option
-                key={p.clave}
-                value={p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
-              />
-            ))}
-          </datalist>
-        </div>
+  <label htmlFor="filtroPaciente">Paciente (todas las fechas)</label>
+  <select
+    id="filtroPaciente"
+    value={filtroPaciente}
+    onChange={(e) => setFiltroPaciente(e.target.value)}
+  >
+    <option value="">Todos los pacientes (por fecha)</option>
+    {pacientesHistorial.map((p) => (
+      <option key={p.clave} value={p.clave}>
+        {p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
+      </option>
+    ))}
+  </select>
+</div>
 
         <div className="filtro-campo">
           <label htmlFor="fechaTabla">Fecha de agenda</label>
