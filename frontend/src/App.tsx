@@ -201,18 +201,18 @@ interface RegistroRecordatorio {
 
 type FilaFranja =
   | {
-    tipo: 'turno';
-    key: string;
-    ordenMin: number;
-    turno: Turno;
-  }
+      tipo: 'turno';
+      key: string;
+      ordenMin: number;
+      turno: Turno;
+    }
   | {
-    tipo: 'slot';
-    key: string;
-    ordenMin: number;
-    slot: string;
-    ocupadoReal: boolean;
-  };
+      tipo: 'slot';
+      key: string;
+      ordenMin: number;
+      slot: string;
+      ocupadoReal: boolean;
+    };
 
 const formatearErrorApi = (detail: unknown, fallback: string): string => {
   if (typeof detail === 'string' && detail.trim()) {
@@ -773,19 +773,19 @@ function App() {
     setFichaDraft(
       turno.ficha_clinica
         ? {
-          odontograma: { ...(turno.ficha_clinica.odontograma || {}) },
-          diagnostico: turno.ficha_clinica.diagnostico || '',
-          notas_doctor: turno.ficha_clinica.notas_doctor || '',
-          matricula: turno.ficha_clinica.matricula || '',
-          fecha_ficha: turno.ficha_clinica.fecha_ficha || turno.fecha || hoyISO,
-        }
+            odontograma: { ...(turno.ficha_clinica.odontograma || {}) },
+            diagnostico: turno.ficha_clinica.diagnostico || '',
+            notas_doctor: turno.ficha_clinica.notas_doctor || '',
+            matricula: turno.ficha_clinica.matricula || '',
+            fecha_ficha: turno.ficha_clinica.fecha_ficha || turno.fecha || hoyISO,
+          }
         : {
-          odontograma: {},
-          diagnostico: '',
-          notas_doctor: '',
-          matricula: '',
-          fecha_ficha: turno.fecha || hoyISO,
-        }
+            odontograma: {},
+            diagnostico: '',
+            notas_doctor: '',
+            matricula: '',
+            fecha_ficha: turno.fecha || hoyISO,
+          }
     );
   };
 
@@ -850,11 +850,11 @@ function App() {
       modoAuth === 'login'
         ? { username: usuarioIngresado, password: authPassword }
         : {
-          nombre: authNombre.trim(),
-          email: usuarioIngresado,
-          password: authPassword,
-          rol: 'recepcion',
-        };
+            nombre: authNombre.trim(),
+            email: usuarioIngresado,
+            password: authPassword,
+            rol: 'recepcion',
+          };
 
     try {
       const response = await fetch(url, {
@@ -878,7 +878,7 @@ function App() {
       if (modoAuth === 'register') {
         setAuthAviso(
           data?.message ||
-          'Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión.'
+            'Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión.'
         );
         setAuthPassword('');
         setAuthNombre('');
@@ -890,7 +890,7 @@ function App() {
       if (!data?.access_token) {
         setAuthError(
           data?.message ||
-          'Tu cuenta aún no tiene acceso habilitado. Consultá con el administrador.'
+            'Tu cuenta aún no tiene acceso habilitado. Consultá con el administrador.'
         );
         setCargandoAuth(false);
         return;
@@ -1131,22 +1131,22 @@ function App() {
     );
   }, [turnos]);
 
-    const filtroPacienteClave = filtroPaciente.trim();
-  const modoHistorialPaciente = filtroPacienteClave.length > 0;
+  const filtroPacienteNormalizado = filtroPaciente
+    .trim()
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .toLowerCase();
+  const modoHistorialPaciente = filtroPacienteNormalizado.length > 0;
 
   const turnosHistorialPaciente = useMemo(() => {
     if (!modoHistorialPaciente) return [];
     return turnos
       .filter((t) => {
-        const dniTurno = (t.dni || '').trim().toLowerCase();
-        const nombreTurno = (t.nombre || '').trim().toLowerCase();
-        const claveTurno = dniTurno
-          ? `dni:${dniTurno}`
-          : nombreTurno
-            ? `nom:${nombreTurno}`
-            : '';
-
-        const coincidePaciente = claveTurno === filtroPacienteClave.toLowerCase();
+        const coincideNombre = (t.nombre || '')
+          .toLowerCase()
+          .includes(filtroPacienteNormalizado);
+        const coincideDni = (t.dni || '')
+          .toLowerCase()
+          .includes(filtroPacienteNormalizado);
         const mismoProf =
           profesionalTabla === 'TODOS' ||
           t.profesional.trim().toLowerCase() === profesionalTabla.toLowerCase();
@@ -1161,7 +1161,7 @@ function App() {
           (t.creado_por_nombre || '').trim().toLowerCase() ===
             filtroRecepcionista.toLowerCase();
         return (
-          coincidePaciente &&
+          (coincideNombre || coincideDni) &&
           mismoProf &&
           coincideMedio &&
           coincideEstado &&
@@ -1176,8 +1176,8 @@ function App() {
       });
   }, [
     modoHistorialPaciente,
-    filtroPacienteClave,
     turnos,
+    filtroPacienteNormalizado,
     profesionalTabla,
     filtroMedioPago,
     filtroEstado,
@@ -1185,7 +1185,6 @@ function App() {
     esAdmin,
     filtroRecepcionista,
   ]);
-
 
   const buscarProfesionalRegistrado = (nombreProf: string): Profesional | undefined => {
     const limpio = nombreProf.trim().toLowerCase();
@@ -1645,7 +1644,7 @@ function App() {
         !esAdmin ||
         filtroRecepcionista === 'TODOS' ||
         (t.creado_por_nombre || '').trim().toLowerCase() ===
-        filtroRecepcionista.toLowerCase();
+          filtroRecepcionista.toLowerCase();
       return (
         mismaFecha &&
         mismoProf &&
@@ -2068,8 +2067,9 @@ function App() {
     idsOcupados.has('crear-profesional') ||
     (editandoProfId !== null && idsOcupados.has(`editar-profesional-${editandoProfId}`));
 
-  const claseMensajeError = `mensaje-error ${mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
-    }`;
+  const claseMensajeError = `mensaje-error ${
+    mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
+  }`;
 
   const pendientesAdminCount = useMemo(
     () => usuariosAdmin.filter((u) => u.estado_aprobacion === 'pendiente').length,
@@ -2293,8 +2293,9 @@ function App() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                          }`}
+                        className={`badge ${
+                          estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                        }`}
                       >
                         {estaPagado
                           ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -2556,10 +2557,11 @@ function App() {
                         <td>{u.rol}</td>
                         <td>
                           <span
-                            className={`badge ${estadoUsr === 'aprobado'
+                            className={`badge ${
+                              estadoUsr === 'aprobado'
                                 ? 'estado-pago'
                                 : 'estado-falta-pagar'
-                              }`}
+                            }`}
                           >
                             {estadoUsr}
                           </span>
@@ -2724,7 +2726,7 @@ function App() {
 
                   const tieneHorario = Boolean(
                     dispPorFecha[celda.fechaISO] &&
-                    dispPorFecha[celda.fechaISO].length > 0
+                      dispPorFecha[celda.fechaISO].length > 0
                   );
                   const esDiaActivo = fechaActivaEdicion === celda.fechaISO;
 
@@ -2733,8 +2735,9 @@ function App() {
                       key={celda.fechaISO}
                       type="button"
                       disabled={guardandoProfesional}
-                      className={`calendario-celda dia-btn ${tieneHorario ? 'seleccionado' : ''
-                        } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-btn ${
+                        tieneHorario ? 'seleccionado' : ''
+                      } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
                       onClick={() => seleccionarDiaEnEditor(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -3235,20 +3238,24 @@ function App() {
 
       <div className="filtros-panel filtros-panel-4">
         <div className="filtro-campo">
-  <label htmlFor="filtroPaciente">Paciente (todas las fechas)</label>
-  <select
-    id="filtroPaciente"
-    value={filtroPaciente}
-    onChange={(e) => setFiltroPaciente(e.target.value)}
-  >
-    <option value="">Todos los pacientes (por fecha)</option>
-    {pacientesHistorial.map((p) => (
-      <option key={p.clave} value={p.clave}>
-        {p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
-      </option>
-    ))}
-  </select>
-</div>
+          <label htmlFor="filtroPaciente">Paciente (todas las fechas)</label>
+          <input
+            id="filtroPaciente"
+            list="listaPacientesHistorial"
+            type="text"
+            placeholder="Buscar por nombre o DNI..."
+            value={filtroPaciente}
+            onChange={(e) => setFiltroPaciente(e.target.value)}
+          />
+          <datalist id="listaPacientesHistorial">
+            {pacientesHistorial.map((p) => (
+              <option
+                key={p.clave}
+                value={p.dni ? `${p.nombre} (${p.dni})` : p.nombre}
+              />
+            ))}
+          </datalist>
+        </div>
 
         <div className="filtro-campo">
           <label htmlFor="fechaTabla">Fecha de agenda</label>
@@ -3358,9 +3365,7 @@ function App() {
 
       {modoHistorialPaciente ? (
         <section className="seccion-profesionales">
-          <div className="seccion-turnos-header">
-            <h3>Todos los turnos del paciente</h3>
-          </div>
+          
           <div className="tabla-wrapper">
             <table className="tabla-turnos">
               <thead>
@@ -3413,8 +3418,9 @@ function App() {
                         </td>
                         <td>
                           <span
-                            className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                              }`}
+                            className={`badge ${
+                              estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                            }`}
                           >
                             {estaPagado
                               ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -3674,7 +3680,7 @@ function App() {
 
                   const franjasDia =
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                    celda.fechaISO
+                      celda.fechaISO
                     ];
                   const trabajaEseDia = Boolean(franjasDia && franjasDia.length > 0);
                   const esSeleccionado = fechaConsultadaProf === celda.fechaISO;
@@ -3683,8 +3689,9 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-lectura ${trabajaEseDia ? 'dia-trabaja-verde' : ''
-                        } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-lectura ${
+                        trabajaEseDia ? 'dia-trabaja-verde' : ''
+                      } ${esSeleccionado ? 'dia-activo-editor' : ''}`}
                       onClick={() => setFechaConsultadaProf(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -3698,7 +3705,7 @@ function App() {
                   <strong>{formatearFecha(fechaConsultadaProf)}:</strong>{' '}
                   {formatearFranjasDia(
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                    fechaConsultadaProf
+                      fechaConsultadaProf
                     ]
                   )}
                 </div>
