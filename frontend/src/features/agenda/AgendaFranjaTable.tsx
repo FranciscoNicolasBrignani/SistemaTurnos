@@ -1,18 +1,6 @@
 import React, { useMemo } from 'react';
-import {
-  AVISOS_TODOS,
-  ESTADOS,
-  MEDIOS_PAGO,
-  SLOTS_MANANA,
-  SLOTS_TARDE,
-} from '../../constants/agenda';
-import type {
-  AvisoTurno,
-  EstadoTurno,
-  FilaFranja,
-  MedioPago,
-  Turno,
-} from '../../types';
+import { SLOTS_MANANA, SLOTS_TARDE } from '../../constants/agenda';
+import type { FilaFranja, Turno } from '../../types';
 import {
   formatearDuracion,
   formatearFecha,
@@ -32,10 +20,6 @@ interface AgendaFranjaTableProps {
   onAbrirFicha: (turno: Turno) => void;
   onEditarTurno: (turno: Turno) => void;
   onEliminarTurno: (turno: Turno) => void;
-  onCambioRapido: (
-    turno: Turno,
-    patch: Partial<Pick<Turno, 'estado' | 'medio_pago' | 'aviso'>>
-  ) => void;
 }
 
 export const AgendaFranjaTable: React.FC<AgendaFranjaTableProps> = ({
@@ -49,7 +33,6 @@ export const AgendaFranjaTable: React.FC<AgendaFranjaTableProps> = ({
   onAbrirFicha,
   onEditarTurno,
   onEliminarTurno,
-  onCambioRapido,
 }) => {
   const esManana = franja === 'manana';
   const titulo = esManana ? 'Turno Mañana' : 'Turno Tarde';
@@ -183,63 +166,28 @@ export const AgendaFranjaTable: React.FC<AgendaFranjaTableProps> = ({
                         </span>
                       )}
                     </td>
-                    <td>{turno.profesional || <span className="celda-sin-asignar">Sin asignar</span>}</td>
+                    <td>
+                      {turno.profesional || (
+                        <span className="celda-sin-asignar">Sin asignar</span>
+                      )}
+                    </td>
                     <td>{turno.prestacion}</td>
                     <td>{formatearMoneda(turno.valor)}</td>
                     {esAdmin && <td>{formatearMoneda(turno.pago_profesional)}</td>}
                     <td>
-                      <select
-                        aria-label={`Estado de ${turno.nombre}`}
-                        className={`select-estado-${slugClase(turno.estado)}`}
-                        value={turno.estado}
-                        onChange={(e) =>
-                          onCambioRapido(turno, {
-                            estado: e.target.value as EstadoTurno,
-                          })
-                        }
-                      >
-                        {ESTADOS.map((est) => (
-                          <option key={est} value={est}>
-                            {est}
-                          </option>
-                        ))}
-                      </select>
+                      <span className={`badge estado-${slugClase(turno.estado)}`}>
+                        {turno.estado}
+                      </span>
                     </td>
                     <td>
-                      <select
-                        aria-label={`Medio de pago de ${turno.nombre}`}
-                        className={`select-pago-${slugClase(turno.medio_pago)}`}
-                        value={turno.medio_pago}
-                        onChange={(e) =>
-                          onCambioRapido(turno, {
-                            medio_pago: e.target.value as MedioPago,
-                          })
-                        }
-                      >
-                        {MEDIOS_PAGO.map((mp) => (
-                          <option key={mp} value={mp}>
-                            {mp}
-                          </option>
-                        ))}
-                      </select>
+                      <span className={`badge pago-${slugClase(turno.medio_pago)}`}>
+                        {turno.medio_pago}
+                      </span>
                     </td>
                     <td>
-                      <select
-                        aria-label={`Aviso de ${turno.nombre}`}
-                        className={`select-aviso-${slugClase(turno.aviso)}`}
-                        value={turno.aviso}
-                        onChange={(e) =>
-                          onCambioRapido(turno, {
-                            aviso: e.target.value as AvisoTurno,
-                          })
-                        }
-                      >
-                        {AVISOS_TODOS.map((av) => (
-                          <option key={av} value={av}>
-                            {av}
-                          </option>
-                        ))}
-                      </select>
+                      <span className={`badge aviso-${slugClase(turno.aviso)}`}>
+                        {turno.aviso}
+                      </span>
                     </td>
                     {esAdmin && (
                       <td className="duracion-tag">

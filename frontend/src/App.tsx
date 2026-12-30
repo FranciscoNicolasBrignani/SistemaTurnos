@@ -1,19 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_BASE,
+  AVISOS_TODOS,
   DOS_HORAS_MS,
+  DURACIONES_OPCIONES,
+  ESTADOS,
   INTERVALO_SYNC_HTTP_MS,
+  MEDIOS_PAGO,
 } from './constants/agenda';
 import { AgendaFiltros, type FiltrosAgendaState } from './features/agenda/AgendaFiltros';
 import { AgendaFranjaTable } from './features/agenda/AgendaFranjaTable';
 import { TurnoForm } from './features/agenda/TurnoForm';
+import { AdminUsuariosSection } from './features/auth/AdminUsuariosSection';
 import { AuthScreen } from './features/auth/AuthScreen';
-import { FichaOdontologicaModal } from './features/odontologia/FichaOdontologicaModal.tsx';
-import { RecordatoriosBanner } from './features/recordatorios/RecordatoriosBanner.tsx';
+import { FichaOdontologicaModal } from './features/odontologia/FichaOdontologicaModal';
+import { ProfesionalesSection } from './features/profesionales/ProfesionalesSection';
+import { RecordatoriosBanner } from './features/recordatorios/RecordatoriosBanner';
+import { ApiError } from './services/apiClient';
 import { profesionalesService } from './services/profesionalesService';
 import { turnosService } from './services/turnosService';
 import type {
+  AvisoTurno,
+  EstadoTurno,
   FichaClinica,
+  MedioPago,
   Profesional,
   Turno,
   TurnoPayload,
@@ -136,6 +146,10 @@ export function App() {
     setTurnos([]);
     setProfesionales([]);
     setErrorSync(null);
+    setMensajeExito(null);
+    setTurnoDetalle(null);
+    setTurnoEditando(null);
+    setTurnoFicha(null);
   }, []);
 
   const sincronizarTurnos = useCallback(
@@ -167,7 +181,7 @@ export function App() {
         await Promise.all([sincronizarTurnos(token), sincronizarProfesionales(token)]);
         setErrorSync(null);
       } catch (err) {
-        if (err instanceof Error && err.message.includes('401')) return;
+        if (err instanceof ApiError && err.status === 401) return;
         setErrorSync(err instanceof Error ? err.message : 'Error al sincronizar.');
       } finally {
         if (mostrarSpinner) setCargandoDatos(false);
@@ -205,12 +219,16 @@ export function App() {
         intento = 0;
       };
       ws.onmessage = (ev) => {
+        const tokenActual = sesionRef.current?.token;
+        if (!tokenActual) return;
         try {
           const msg = JSON.parse(String(ev.data || '{}')) as { evento?: string };
-          if (msg.evento === 'turnos_actualizados') void sincronizarTurnos(sesion.token);
-          else if (msg.evento === 'profesionales_actualizados') void sincronizarProfesionales(sesion.token);
+          if (msg.evento === 'turnos_actualizados') void sincronizarTurnos(tokenActual);
+          else if (msg.evento === 'profesionales_actualizados') {
+            void sincronizarProfesionales(tokenActual);
+          }
         } catch {
-          void sincronizarTodo(sesion.token, false);
+          void sincronizarTodo(tokenActual, false);
         }
       };
       ws.onclose = () => {
@@ -226,7 +244,10 @@ export function App() {
     conectar();
     return () => {
       cerrado = true;
-      if (reconexionRef.current !== null) window.clearTimeout(reconexionRef.current);
+      if (reconexionRef.current !== null) {
+        window.clearTimeout(reconexionRef.current);
+        reconexionRef.current = null;
+      }
       wsRef.current?.close();
     };
   }, [sesion?.token, sincronizarProfesionales, sincronizarTodo, sincronizarTurnos]);
@@ -258,7 +279,8 @@ export function App() {
         if (t.estado !== 'Falta pagar' || t.recordatorio_no_pago_descartado) return false;
         const local = recordatoriosLocales[String(t.id)];
         if (local?.descartado) return false;
-        const desdeMs = parsearTimestampMs(t.recordatorio_no_pago_desde) ?? local?.registradoEnMs;
+        const desdeMs =
+          parsearTimestampMs(t.recordatorio_no_pago_desde) ?? local?.registradoEnMs;
         return desdeMs ? ahoraTickMs - desdeMs >= DOS_HORAS_MS : false;
       }),
     [ahoraTickMs, recordatoriosLocales, turnos]
@@ -294,44 +316,21 @@ export function App() {
     [cerrarSesion, sesion]
   );
 
-  const handleCambioRapido = useCallback(
-    async (
-      turno: Turno,
-      patch: Partial<Pick<Turno, 'estado' | 'medio_pago' | 'aviso'>>
-    ) => {
-      if (!sesion?.token) return;
-      const clave = `editar-turno-${turno.id}`;
-      marcarOcupado(clave);
-      try {
-        const nextEstado = patch.estado ?? turno.estado;
-        const payload = turnoToPayload(turno, {
-          ...patch,
-          recordatorio_no_pago_desde:
-            nextEstado === 'Pago' ? null : turno.recordatorio_no_pago_desde ?? null,
-          recordatorio_no_pago_descartado:
-            nextEstado === 'Pago' ? false : Boolean(turno.recordatorio_no_pago_descartado),
-        });
-        const actualizado = await turnosService.actualizar(
-          turno.id,
-          payload,
-          sesion.token,
-          cerrarSesion
-        );
-        setTurnos((prev) => prev.map((t) => (t.id === turno.id ? actualizado : t)));
-      } finally {
-        liberarOcupado(clave);
-      }
-    },
-    [cerrarSesion, liberarOcupado, marcarOcupado, sesion?.token]
-  );
-
   const handleGuardarEdicion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!turnoEditando || !sesion?.token) return;
     const clave = `editar-turno-${turnoEditando.id}`;
     marcarOcupado(clave);
     try {
+      const tieneOs = Boolean(turnoEditando.tiene_obra_social);
       const payload = turnoToPayload(turnoEditando, {
+        tiene_obra_social: tieneOs,
+        obra_social: tieneOs ? turnoEditando.obra_social || null : null,
+        plan: tieneOs ? turnoEditando.plan || null : null,
+        nro_afiliado: tieneOs ? turnoEditando.nro_afiliado || null : null,
+        direccion_obra_social: tieneOs
+          ? turnoEditando.direccion_obra_social || null
+          : null,
         recordatorio_no_pago_desde:
           turnoEditando.estado === 'Pago'
             ? null
@@ -348,6 +347,13 @@ export function App() {
         cerrarSesion
       );
       setTurnos((prev) => prev.map((t) => (t.id === actualizado.id ? actualizado : t)));
+      if (actualizado.estado === 'Pago') {
+        setRecordatoriosLocales((prev) => {
+          const next = { ...prev };
+          delete next[String(actualizado.id)];
+          return next;
+        });
+      }
       setTurnoEditando(null);
       setMensajeExito('Turno actualizado.');
     } finally {
@@ -377,10 +383,22 @@ export function App() {
 
   const handleMarcarPagado = useCallback(
     async (turno: Turno) => {
+      if (!sesion?.token) return;
       const clave = `pagar-turno-${turno.id}`;
       marcarOcupado(clave);
       try {
-        await handleCambioRapido(turno, { estado: 'Pago' });
+        const payload = turnoToPayload(turno, {
+          estado: 'Pago',
+          recordatorio_no_pago_desde: null,
+          recordatorio_no_pago_descartado: false,
+        });
+        const actualizado = await turnosService.actualizar(
+          turno.id,
+          payload,
+          sesion.token,
+          cerrarSesion
+        );
+        setTurnos((prev) => prev.map((t) => (t.id === turno.id ? actualizado : t)));
         setRecordatoriosLocales((prev) => {
           const next = { ...prev };
           delete next[String(turno.id)];
@@ -390,7 +408,7 @@ export function App() {
         liberarOcupado(clave);
       }
     },
-    [handleCambioRapido, liberarOcupado, marcarOcupado]
+    [cerrarSesion, liberarOcupado, marcarOcupado, sesion?.token]
   );
 
   const handleDescartarRecordatorio = useCallback(
@@ -570,7 +588,6 @@ export function App() {
         }}
         onEditarTurno={setTurnoEditando}
         onEliminarTurno={(t) => void handleEliminarTurno(t)}
-        onCambioRapido={(t, patch) => void handleCambioRapido(t, patch)}
       />
 
       <AgendaFranjaTable
@@ -591,27 +608,85 @@ export function App() {
         }}
         onEditarTurno={setTurnoEditando}
         onEliminarTurno={(t) => void handleEliminarTurno(t)}
-        onCambioRapido={(t, patch) => void handleCambioRapido(t, patch)}
       />
+
+      <ProfesionalesSection
+        token={sesion.token}
+        esAdmin={esAdmin}
+        profesionales={profesionales}
+        onCerrarSesion={cerrarSesion}
+        onActualizado={() => sincronizarProfesionales(sesion.token)}
+      />
+
+      {esAdmin && (
+        <AdminUsuariosSection
+          token={sesion.token}
+          currentUserId={sesion.id}
+          onCerrarSesion={cerrarSesion}
+        />
+      )}
 
       {turnoDetalle && (
         <div className="modal-backdrop no-print" onClick={() => setTurnoDetalle(null)}>
-          <div className="modal-contenido detalle-turno-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-contenido detalle-turno-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3>Detalle del turno</h3>
             <div className="detalle-turno-lista">
-              <div className="detalle-turno-item"><strong>Paciente:</strong><span>{turnoDetalle.nombre}</span></div>
-              <div className="detalle-turno-item"><strong>DNI:</strong><span>{turnoDetalle.dni || '-'}</span></div>
-              <div className="detalle-turno-item"><strong>Teléfono:</strong><span>{turnoDetalle.telefono || '-'}</span></div>
-              <div className="detalle-turno-item"><strong>Profesional:</strong><span>{turnoDetalle.profesional}</span></div>
-              <div className="detalle-turno-item"><strong>Prestación:</strong><span>{turnoDetalle.prestacion}</span></div>
-              <div className="detalle-turno-item"><strong>Estado:</strong><span>{turnoDetalle.estado}</span></div>
+              <div className="detalle-turno-item">
+                <strong>Paciente:</strong>
+                <span>{turnoDetalle.nombre}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>DNI:</strong>
+                <span>{turnoDetalle.dni || '-'}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Teléfono:</strong>
+                <span>{turnoDetalle.telefono || '-'}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Profesional:</strong>
+                <span>{turnoDetalle.profesional}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Prestación:</strong>
+                <span>{turnoDetalle.prestacion}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Estado:</strong>
+                <span>{turnoDetalle.estado}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Medio de pago:</strong>
+                <span>{turnoDetalle.medio_pago}</span>
+              </div>
+              <div className="detalle-turno-item">
+                <strong>Aviso:</strong>
+                <span>{turnoDetalle.aviso}</span>
+              </div>
+              {turnoDetalle.tiene_obra_social && (
+                <div className="detalle-turno-item">
+                  <strong>Obra social:</strong>
+                  <span>
+                    {turnoDetalle.obra_social || '-'}
+                    {turnoDetalle.plan ? ` · Plan ${turnoDetalle.plan}` : ''}
+                    {turnoDetalle.nro_afiliado ? ` · N° ${turnoDetalle.nro_afiliado}` : ''}
+                  </span>
+                </div>
+              )}
               <div className="detalle-turno-item detalle-turno-observaciones">
                 <strong>Observaciones:</strong>
                 <span>{turnoDetalle.observaciones || 'Sin observaciones'}</span>
               </div>
             </div>
             <div className="modal-botones">
-              <button type="button" className="btn-cancelar" onClick={() => setTurnoDetalle(null)}>
+              <button
+                type="button"
+                className="btn-cancelar"
+                onClick={() => setTurnoDetalle(null)}
+              >
                 Cerrar
               </button>
             </div>
@@ -621,29 +696,260 @@ export function App() {
 
       {turnoEditando && (
         <div className="modal-backdrop no-print" onClick={() => setTurnoEditando(null)}>
-          <form className="modal-contenido" onSubmit={(e) => void handleGuardarEdicion(e)} onClick={(e) => e.stopPropagation()}>
+          <form
+            className="modal-contenido"
+            onSubmit={(e) => void handleGuardarEdicion(e)}
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3>Editar turno</h3>
             <div className="modal-campo">
               <label>Paciente</label>
-              <input value={turnoEditando.nombre} onChange={(e) => setTurnoEditando({ ...turnoEditando, nombre: e.target.value })} required />
+              <input
+                value={turnoEditando.nombre}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, nombre: e.target.value })
+                }
+                required
+              />
+            </div>
+            <div className="modal-campo">
+              <label>Teléfono</label>
+              <input
+                value={turnoEditando.telefono || ''}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, telefono: e.target.value })
+                }
+              />
             </div>
             <div className="modal-campo">
               <label>Fecha</label>
-              <input type="date" value={turnoEditando.fecha} onChange={(e) => setTurnoEditando({ ...turnoEditando, fecha: e.target.value })} required />
+              <input
+                type="date"
+                value={turnoEditando.fecha}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, fecha: e.target.value })
+                }
+                required
+              />
             </div>
             <div className="modal-campo">
               <label>Hora</label>
-              <input type="time" value={turnoEditando.hora} onChange={(e) => setTurnoEditando({ ...turnoEditando, hora: e.target.value })} required />
+              <input
+                type="time"
+                step={900}
+                value={turnoEditando.hora}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, hora: e.target.value })
+                }
+                required
+              />
+            </div>
+            <div className="modal-campo">
+              <label>Duración</label>
+              <select
+                value={turnoEditando.duracion_minutos || 30}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    duracion_minutos: Number(e.target.value),
+                  })
+                }
+              >
+                {DURACIONES_OPCIONES.map((op) => (
+                  <option key={op.minutos} value={op.minutos}>
+                    {op.etiqueta}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="modal-campo">
+              <label>Profesional</label>
+              <select
+                value={turnoEditando.profesional}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, profesional: e.target.value })
+                }
+                required
+              >
+                {profesionales.map((p) => (
+                  <option key={p.id} value={p.nombre}>
+                    {p.nombre}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="modal-campo">
               <label>Prestación</label>
-              <input value={turnoEditando.prestacion} onChange={(e) => setTurnoEditando({ ...turnoEditando, prestacion: e.target.value })} required />
+              <input
+                value={turnoEditando.prestacion}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, prestacion: e.target.value })
+                }
+                required
+              />
+            </div>
+            <div className="modal-campo">
+              <label>Valor consulta ($)</label>
+              <input
+                type="number"
+                min={0}
+                value={turnoEditando.valor}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    valor: Number(e.target.value) || 0,
+                  })
+                }
+              />
+            </div>
+            {esAdmin && (
+              <div className="modal-campo">
+                <label>Pago profesional ($)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={turnoEditando.pago_profesional}
+                  onChange={(e) =>
+                    setTurnoEditando({
+                      ...turnoEditando,
+                      pago_profesional: Number(e.target.value) || 0,
+                    })
+                  }
+                />
+              </div>
+            )}
+            <div className="modal-campo">
+              <label>Estado</label>
+              <select
+                value={turnoEditando.estado}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    estado: e.target.value as EstadoTurno,
+                  })
+                }
+              >
+                {ESTADOS.map((est) => (
+                  <option key={est} value={est}>
+                    {est}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="modal-campo">
+              <label>Medio de pago</label>
+              <select
+                value={turnoEditando.medio_pago}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    medio_pago: e.target.value as MedioPago,
+                  })
+                }
+              >
+                {MEDIOS_PAGO.map((mp) => (
+                  <option key={mp} value={mp}>
+                    {mp}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="modal-campo">
+              <label>Aviso</label>
+              <select
+                value={turnoEditando.aviso}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    aviso: e.target.value as AvisoTurno,
+                  })
+                }
+              >
+                {AVISOS_TODOS.map((av) => (
+                  <option key={av} value={av}>
+                    {av}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="modal-campo">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={Boolean(turnoEditando.tiene_obra_social)}
+                  onChange={(e) =>
+                    setTurnoEditando({
+                      ...turnoEditando,
+                      tiene_obra_social: e.target.checked,
+                    })
+                  }
+                />{' '}
+                Obra social
+              </label>
+            </div>
+            {turnoEditando.tiene_obra_social && (
+              <>
+                <div className="modal-campo">
+                  <label>Obra social</label>
+                  <input
+                    value={turnoEditando.obra_social || ''}
+                    onChange={(e) =>
+                      setTurnoEditando({
+                        ...turnoEditando,
+                        obra_social: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="modal-campo">
+                  <label>Plan</label>
+                  <input
+                    value={turnoEditando.plan || ''}
+                    onChange={(e) =>
+                      setTurnoEditando({ ...turnoEditando, plan: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="modal-campo">
+                  <label>N° afiliado</label>
+                  <input
+                    value={turnoEditando.nro_afiliado || ''}
+                    onChange={(e) =>
+                      setTurnoEditando({
+                        ...turnoEditando,
+                        nro_afiliado: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+              </>
+            )}
+            <div className="modal-campo">
+              <label>Observaciones</label>
+              <textarea
+                rows={2}
+                value={turnoEditando.observaciones || ''}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    observaciones: e.target.value,
+                  })
+                }
+              />
             </div>
             <div className="modal-botones">
-              <button type="button" className="btn-cancelar" onClick={() => setTurnoEditando(null)}>
+              <button
+                type="button"
+                className="btn-cancelar"
+                onClick={() => setTurnoEditando(null)}
+              >
                 Cancelar
               </button>
-              <button type="submit" className="btn-guardar">
+              <button
+                type="submit"
+                className="btn-guardar"
+                disabled={idsOcupados.has(`editar-turno-${turnoEditando.id}`)}
+              >
                 Guardar cambios
               </button>
             </div>
