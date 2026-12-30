@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import './styles.css';
 
 const MEDIOS_PAGO = [
@@ -4045,184 +4044,376 @@ function App() {
         </section>
       )}
 
+      {/* MODAL VER DETALLE */}
+      {turnoViendoDetalle && (
+        <div className="modal-backdrop">
+          <div className="modal-contenido">
+            <h3>Detalle del turno</h3>
+            <p>
+              <strong>Paciente:</strong> {turnoViendoDetalle.nombre}
+            </p>
+            <p>
+              <strong>DNI:</strong> {turnoViendoDetalle.dni || '-'}
+            </p>
+            <p>
+              <strong>Teléfono:</strong> {turnoViendoDetalle.telefono || '-'}
+            </p>
+            <p>
+              <strong>Fecha y hora:</strong>{' '}
+              {formatearFecha(turnoViendoDetalle.fecha)} ·{' '}
+              {formatearRangoHorario(
+                turnoViendoDetalle.hora,
+                turnoViendoDetalle.duracion_minutos
+              )}
+            </p>
+            <p>
+              <strong>Profesional:</strong> {turnoViendoDetalle.profesional}
+            </p>
+            <p>
+              <strong>Asunto:</strong> {turnoViendoDetalle.prestacion || '-'}
+            </p>
+            <p>
+              <strong>Valor:</strong> {formatearMoneda(turnoViendoDetalle.valor)} ·{' '}
+              <strong>Estado:</strong> {turnoViendoDetalle.estado}
+            </p>
+            <p>
+              <strong>Observaciones:</strong>{' '}
+              {turnoViendoDetalle.observaciones || '-'}
+            </p>
+            <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-cancelar"
+                onClick={() => setTurnoViendoDetalle(null)}
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR TURNO */}
+      {modalAbierto && turnoEditando && (
+        <div className="modal-backdrop">
+          <div className="modal-contenido">
+            <h3>Editar turno</h3>
+
+            <div className="modal-campo">
+              <label>Paciente</label>
+              <input
+                type="text"
+                value={turnoEditando.nombre}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, nombre: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>DNI</label>
+              <input
+                type="text"
+                value={turnoEditando.dni || ''}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, dni: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Teléfono</label>
+              <input
+                type="text"
+                value={turnoEditando.telefono}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, telefono: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Fecha</label>
+              <input
+                type="date"
+                value={turnoEditando.fecha}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, fecha: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Hora</label>
+              <input
+                type="time"
+                value={turnoEditando.hora}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, hora: e.target.value })
+                }
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label>Profesional</label>
+              <select
+                value={turnoEditando.profesional}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    profesional: e.target.value,
+                  })
+                }
+              >
+                {profesionalesFiltroUnicos.map((prof) => (
+                  <option key={prof} value={prof}>
+                    {prof}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="modal-campo">
+              <label>Estado</label>
+              <select
+                value={turnoEditando.estado}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    estado: e.target.value as EstadoTurno,
+                  })
+                }
+              >
+                {ESTADOS.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="modal-campo">
+              <label>Aviso</label>
+              <select
+                value={turnoEditando.aviso}
+                disabled={guardandoEdicionTurno}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    aviso: e.target.value as AvisoTurno,
+                  })
+                }
+              >
+                {AVISOS_TODOS.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {mensajeError && (
+              <div className={claseMensajeError} role="alert">
+                {mensajeError}
+              </div>
+            )}
+
+            <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-cancelar"
+                disabled={guardandoEdicionTurno}
+                onClick={() => {
+                  setModalAbierto(false);
+                  setTurnoEditando(null);
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-guardar"
+                disabled={guardandoEdicionTurno}
+                onClick={() => editarTurno(turnoEditando.id)}
+              >
+                {guardandoEdicionTurno ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL FICHA ODONTOLÓGICA */}
-{turnoFicha && (() => {
-  const contenidoFicha = (
-    <>
-      <div className="ficha-header">
-        <div>
-          <h3>Ficha odontológica · {turnoFicha.nombre}</h3>
-          <small className="ficha-subtitulo">
-            DNI: {turnoFicha.dni || '-'} · Tel: {turnoFicha.telefono || '-'}
-            {turnoFicha.tiene_obra_social && turnoFicha.obra_social
-              ? ` · OS: ${turnoFicha.obra_social}${turnoFicha.plan ? ` (${turnoFicha.plan})` : ''}`
-              : ''}
-          </small>
-        </div>
-        <button
-          type="button"
-          className="btn-ver-calendario btn-sm no-print"
-          disabled={guardandoFicha}
-          onClick={() => window.print()}
-        >
-          Imprimir / Descargar PDF
-        </button>
-      </div>
+      {turnoFicha && (
+        <div className="modal-backdrop">
+          <div className="modal-contenido modal-ficha">
+            <div className="ficha-header">
+              <div>
+                <h3>Ficha odontológica · {turnoFicha.nombre}</h3>
+                <small className="ficha-subtitulo">
+                  DNI: {turnoFicha.dni || '-'} · Tel: {turnoFicha.telefono || '-'}
+                  {turnoFicha.tiene_obra_social && turnoFicha.obra_social
+                    ? ` · OS: ${turnoFicha.obra_social}${turnoFicha.plan ? ` (${turnoFicha.plan})` : ''
+                    }`
+                    : ''}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="btn-ver-calendario btn-sm no-print"
+                disabled={guardandoFicha}
+                onClick={() => window.print()}
+              >
+                Imprimir / Descargar PDF
+              </button>
+            </div>
 
-      <div className="ficha-leyenda" aria-label="Leyenda del odontograma">
-        <span className="ficha-leyenda-titulo">
-          Cómo usar (clic en cada cara para rotar):
-        </span>
-        <span className="leyenda-item leyenda-sin-marcar">
-          <i className="swatch" />
-          <span>Sin marcar</span>
-        </span>
-        <span className="leyenda-item leyenda-caries">
-          <i className="swatch" />
-          <span>Caries (Rojo)</span>
-        </span>
-        <span className="leyenda-item leyenda-arreglado">
-          <i className="swatch" />
-          <span>Arreglado (Azul)</span>
-        </span>
-        <span className="leyenda-item leyenda-ausente">
-          <i className="swatch" />
-          <span>Ausente / faltante (Gris)</span>
-        </span>
-      </div>
+            <div className="ficha-leyenda" aria-label="Leyenda del odontograma">
+              <span className="ficha-leyenda-titulo">
+                Cómo usar (clic en cada cara para rotar):
+              </span>
+              <span className="leyenda-item leyenda-sin-marcar">
+                <i className="swatch" />
+                <span>Sin marcar</span>
+              </span>
+              <span className="leyenda-item leyenda-caries">
+                <i className="swatch" />
+                <span>Caries (Rojo) </span>
+              </span>
+              <span className="leyenda-item leyenda-arreglado">
+                <i className="swatch" />
+                <span>Arreglado (Azul) </span>
+              </span>
+              <span className="leyenda-item leyenda-ausente">
+                <i className="swatch" />
+                <span>Ausente / faltante (Gris) </span>
+              </span>
+            </div>
 
-      <div className="odontograma-grid">
-        <div className="arcada-fila">
-          <div className="cuadrante-bloque">
-            {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
-          </div>
-          <div className="cuadrante-bloque">
-            {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
-          </div>
-        </div>
-        <div className="arcada-fila">
-          <div className="cuadrante-bloque">
-            {DIENTES_NINOS_SUP_DER.map(renderDiente)}
-          </div>
-          <div className="cuadrante-bloque">
-            {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
-          </div>
-        </div>
-        <div className="arcada-fila">
-          <div className="cuadrante-bloque">
-            {DIENTES_NINOS_INF_DER.map(renderDiente)}
-          </div>
-          <div className="cuadrante-bloque">
-            {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
-          </div>
-        </div>
-        <div className="arcada-fila">
-          <div className="cuadrante-bloque">
-            {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
-          </div>
-          <div className="cuadrante-bloque">
-            {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
-          </div>
-        </div>
-      </div>
+            <div className="odontograma-grid">
+              <div className="arcada-fila">
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
+                </div>
+              </div>
+              <div className="arcada-fila">
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_SUP_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
+                </div>
+              </div>
+              <div className="arcada-fila">
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_INF_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
+                </div>
+              </div>
+              <div className="arcada-fila">
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
+                </div>
+              </div>
+            </div>
 
-      <div className="modal-campo">
-        <label>Diagnóstico:</label>
-        <textarea
-          rows={2}
-          value={fichaDraft.diagnostico}
-          disabled={guardandoFicha}
-          onChange={(e) =>
-            setFichaDraft({ ...fichaDraft, diagnostico: e.target.value })
-          }
-        />
-      </div>
+            <div className="modal-campo">
+              <label>Diagnóstico:</label>
+              <textarea
+                rows={2}
+                value={fichaDraft.diagnostico}
+                disabled={guardandoFicha}
+                onChange={(e) =>
+                  setFichaDraft({ ...fichaDraft, diagnostico: e.target.value })
+                }
+              />
+            </div>
 
-      <div className="ficha-datos-paciente">
-        <div className="modal-campo">
-          <label>Dr (a):</label>
-          <input type="text" readOnly value={turnoFicha.profesional} />
-        </div>
-        <div className="modal-campo">
-          <label>Fecha:</label>
-          <input
-            type="date"
-            value={fichaDraft.fecha_ficha}
-            disabled={guardandoFicha}
-            onChange={(e) =>
-              setFichaDraft({ ...fichaDraft, fecha_ficha: e.target.value })
-            }
-          />
-        </div>
-      </div>
+            <div className="ficha-datos-paciente">
+              <div className="modal-campo">
+                <label>Dr (a):</label>
+                <input type="text" readOnly value={turnoFicha.profesional} />
+              </div>
+              <div className="modal-campo">
+                <label>Fecha:</label>
+                <input
+                  type="date"
+                  value={fichaDraft.fecha_ficha}
+                  disabled={guardandoFicha}
+                  onChange={(e) =>
+                    setFichaDraft({ ...fichaDraft, fecha_ficha: e.target.value })
+                  }
+                />
+              </div>
+            </div>
 
-      <div className="modal-campo">
-        <label>Notas del Doctor(a):</label>
-        <textarea
-          rows={3}
-          value={fichaDraft.notas_doctor}
-          disabled={guardandoFicha}
-          onChange={(e) =>
-            setFichaDraft({ ...fichaDraft, notas_doctor: e.target.value })
-          }
-        />
-      </div>
+            <div className="modal-campo">
+              <label>Notas del Doctor(a):</label>
+              <textarea
+                rows={3}
+                value={fichaDraft.notas_doctor}
+                disabled={guardandoFicha}
+                onChange={(e) =>
+                  setFichaDraft({ ...fichaDraft, notas_doctor: e.target.value })
+                }
+              />
+            </div>
 
-      <div className="modal-campo">
-        <label>M.N. / M.P. del profesional</label>
-        <input
-          type="text"
-          placeholder="Ej: M.P. 12345"
-          value={fichaDraft.matricula}
-          disabled={guardandoFicha}
-          onChange={(e) =>
-            setFichaDraft({ ...fichaDraft, matricula: e.target.value })
-          }
-        />
-      </div>
+            <div className="modal-campo">
+              <label>M.N. / M.P. del profesional</label>
+              <input
+                type="text"
+                placeholder="Ej: M.P. 12345"
+                value={fichaDraft.matricula}
+                disabled={guardandoFicha}
+                onChange={(e) =>
+                  setFichaDraft({ ...fichaDraft, matricula: e.target.value })
+                }
+              />
+            </div>
 
-      {mensajeError && (
-        <div className={claseMensajeError} role="alert">
-          {mensajeError}
+            {mensajeError && (
+              <div className={claseMensajeError} role="alert">
+                {mensajeError}
+              </div>
+            )}
+
+            <div className="modal-botones no-print">
+              <button
+                type="button"
+                className="btn-cancelar"
+                disabled={guardandoFicha}
+                onClick={() => setTurnoFicha(null)}
+              >
+                Cerrar
+              </button>
+              <button
+                type="button"
+                className="btn-guardar"
+                disabled={guardandoFicha}
+                onClick={guardarFichaClinica}
+              >
+                {guardandoFicha ? 'Guardando...' : 'Guardar Ficha'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
-
-      <div className="modal-botones no-print">
-        <button
-          type="button"
-          className="btn-cancelar"
-          disabled={guardandoFicha}
-          onClick={() => setTurnoFicha(null)}
-        >
-          Cerrar
-        </button>
-        <button
-          type="button"
-          className="btn-guardar"
-          disabled={guardandoFicha}
-          onClick={guardarFichaClinica}
-        >
-          {guardandoFicha ? 'Guardando...' : 'Guardar Ficha'}
-        </button>
-      </div>
-    </>
-  );
-
-  return (
-    <>
-      <div className="modal-backdrop no-print">
-        <div className="modal-contenido modal-ficha">{contenidoFicha}</div>
-      </div>
-      {createPortal(
-        <div className="ficha-print-area" aria-hidden="true">
-          {contenidoFicha}
-        </div>,
-        document.body
-      )}
-    </>
-  );
-})()}
-
     </div>
   );
 }
