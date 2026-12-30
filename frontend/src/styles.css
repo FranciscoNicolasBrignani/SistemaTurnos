@@ -35,7 +35,7 @@ body {
 }
 
 .app-container {
-  max-width: 1180px;
+  max-width: 1320px;
   margin: 0 auto;
 }
 
@@ -219,12 +219,15 @@ button:active:not(:disabled) {
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.18rem 0.6rem;
+  justify-content: center;
+  padding: 0.16rem 0.45rem;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 700;
   border: 1px solid transparent;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
 }
 
 .badge-libre {
@@ -485,7 +488,7 @@ button:active:not(:disabled) {
   background-color: var(--bg-card);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 1.15rem 1.25rem;
+  padding: 1rem;
   margin-bottom: 1.5rem;
 }
 
@@ -506,28 +509,61 @@ button:active:not(:disabled) {
 
 .tabla-wrapper {
   width: 100%;
-  overflow-x: auto;
+  overflow-x: visible;
 }
 
 .tabla-turnos {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
-  font-size: 0.88rem;
+  font-size: 0.81rem;
 }
 
 .tabla-turnos th,
 .tabla-turnos td {
-  padding: 0.65rem 0.65rem;
+  padding: 0.5rem 0.42rem;
   text-align: left;
   border-bottom: 1px solid #d4d4d8;
   vertical-align: middle;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .tabla-turnos thead th {
   background-color: #e2e8f0;
   font-weight: 700;
   color: var(--text-main);
+  white-space: normal;
+  line-height: 1.2;
+}
+
+/* Anchos compactos para evitar scroll horizontal en agenda */
+.tabla-turnos th:nth-child(1),
+.tabla-turnos td:nth-child(1) { width: 9%; }
+.tabla-turnos th:nth-child(2),
+.tabla-turnos td:nth-child(2) { width: 10%; }
+.tabla-turnos th:nth-child(3),
+.tabla-turnos td:nth-child(3) { width: 9%; }
+.tabla-turnos th:nth-child(4),
+.tabla-turnos td:nth-child(4) { width: 8%; }
+.tabla-turnos th:nth-child(5),
+.tabla-turnos td:nth-child(5) { width: 6.5%; }
+.tabla-turnos th:nth-child(6),
+.tabla-turnos td:nth-child(6) { width: 6.5%; }
+.tabla-turnos th:nth-child(7),
+.tabla-turnos td:nth-child(7) { width: 8.5%; }
+.tabla-turnos th:nth-child(8),
+.tabla-turnos td:nth-child(8) { width: 8%; }
+.tabla-turnos th:nth-child(9),
+.tabla-turnos td:nth-child(9) { width: 8.5%; }
+.tabla-turnos th:nth-child(10),
+.tabla-turnos td:nth-child(10) { width: 11%; }
+.tabla-turnos th:last-child,
+.tabla-turnos td:last-child {
+  width: auto;
   white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .fila-libre {
@@ -578,12 +614,14 @@ td.celda-acciones {
 
 .celda-acciones-inner {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.25rem;
 }
 
-.celda-acciones-inner button {
+.celda-acciones-inner .btn-sm {
+  padding: 0.3rem 0.45rem;
+  font-size: 0.74rem;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -641,11 +679,11 @@ td.celda-acciones {
 
 .turno-obra-social {
   display: inline-block;
-  margin-top: 0.35rem;
-  padding: 0.22rem 0.55rem;
+  margin-top: 0.3rem;
+  padding: 0.2rem 0.5rem;
   border-radius: 6px;
-  max-width: 190px;
-  font-size: 0.76rem;
+  max-width: 100%;
+  font-size: 0.72rem;
   font-weight: 600;
   line-height: 1.25;
   white-space: normal;
@@ -657,7 +695,7 @@ td.celda-acciones {
 
 /* ==========================================================================
    [MODULO: shared/modales]
-   Overlays, modales genéricos y detalle de turno
+   Overlays, modales genéricos y detalle de turno centrado
    ========================================================================== */
 .modal-overlay,
 .modal-backdrop {
@@ -765,28 +803,50 @@ td.celda-acciones {
   margin-top: 0.5rem;
 }
 
-.detalle-turno-modal {
-  max-width: 520px;
+.modal-contenido.detalle-turno-modal {
+  width: min(540px, 94vw);
+  max-width: 540px;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+  margin: 0 auto;
 }
 
 .detalle-turno-lista {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  margin: 0.85rem 0 1.1rem;
+  margin: 0.25rem 0 0.5rem;
 }
 
 .detalle-turno-item {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding-bottom: 0.4rem;
+  display: grid;
+  grid-template-columns: 145px 1fr;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding-bottom: 0.45rem;
   border-bottom: 1px solid #e2e8f0;
 }
 
+.detalle-turno-item > span {
+  text-align: right;
+  word-break: break-word;
+}
+
 .detalle-turno-observaciones {
-  flex-direction: column;
-  gap: 0.25rem;
+  grid-template-columns: 1fr;
+  gap: 0.3rem;
+}
+
+.detalle-turno-observaciones > span {
+  text-align: left;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+}
+
+.detalle-turno-modal .modal-botones {
+  justify-content: center;
 }
 
 /* ==========================================================================
@@ -799,6 +859,10 @@ td.celda-acciones {
   background-color: #e2e8f0;
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+.seccion-profesionales .tabla-turnos {
+  table-layout: auto;
 }
 
 .prof-acciones-form {
@@ -948,6 +1012,32 @@ td.celda-acciones {
   background-color: #f1f5f9;
   color: #0f172a;
   font-size: 0.86rem;
+}
+
+.lista-franjas-dia {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.fila-franja-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.franja-etiqueta {
+  font-weight: 600;
+  color: #334155;
+  min-width: 72px;
+}
+
+.texto-sin-franjas {
+  margin: 0 0 0.75rem;
+  color: #64748b;
+  font-size: 0.92rem;
 }
 
 /* ==========================================================================
@@ -1185,8 +1275,19 @@ td.celda-acciones {
 
 /* ==========================================================================
    [MODULO: core/responsive]
-   Breakpoints móviles
+   Breakpoints móviles y pantallas medianas
    ========================================================================== */
+@media (max-width: 1180px) {
+  .tabla-wrapper {
+    overflow-x: auto;
+  }
+
+  .tabla-turnos {
+    table-layout: auto;
+    min-width: 980px;
+  }
+}
+
 @media (max-width: 640px) {
   .formulario {
     grid-template-columns: 1fr;
@@ -1204,5 +1305,14 @@ td.celda-acciones {
 
   .modal-botones button {
     width: 100%;
+  }
+
+  .detalle-turno-item {
+    grid-template-columns: 1fr;
+    gap: 0.2rem;
+  }
+
+  .detalle-turno-item > span {
+    text-align: left;
   }
 }
