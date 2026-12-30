@@ -11,6 +11,42 @@ interface ProfesionalesSectionProps {
   onActualizado: () => Promise<void>;
 }
 
+const DIAS_SEMANA_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+const MESES_ES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+const construirClaveMes = (anio: number, mesIdx: number): string =>
+  `${anio}-${String(mesIdx + 1).padStart(2, '0')}`;
+
+const construirFechaISO = (anio: number, mesIdx: number, dia: number): string =>
+  `${anio}-${String(mesIdx + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+
+const obtenerMesInicial = (disponibilidad: DisponibilidadPorFecha): { anio: number; mesIdx: number } => {
+  const fechas = Object.keys(disponibilidad || {}).sort();
+  const base = fechas[0] || obtenerHoyISO();
+  const [anioStr, mesStr] = base.split('-');
+  const anio = Number(anioStr);
+  const mesIdx = Number(mesStr) - 1;
+  if (Number.isFinite(anio) && Number.isFinite(mesIdx) && mesIdx >= 0 && mesIdx < 12) {
+    return { anio, mesIdx };
+  }
+  const hoy = new Date();
+  return { anio: hoy.getFullYear(), mesIdx: hoy.getMonth() };
+};
+
 export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
   token,
   esAdmin,
@@ -26,17 +62,41 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
   const [desde, setDesde] = useState('09:00');
   const [hasta, setHasta] = useState('13:00');
   const [dispDraft, setDispDraft] = useState<DisponibilidadPorFecha>({});
-  const [expandidos, setExpandidos] = useState<Set<number>>(() => new Set());
+
+  // Calendario desplegable por profesional
+  const [calendarioAbiertoId, setCalendarioAbiertoId] = useState<number | null>(null);
+  const [mesPorProfesional, setMesPorProfesional] = useState<Record<number, { anio: number; mesIdx: number }>>({});
+  const [diaSeleccionado, setDiaSeleccionado] = useState<string | null>(null);
+
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
 
-  const toggleDisponibilidad = (id: number) => {
-    setExpandidos((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+  const toggleCalendario = (prof: Profesional) => {
+    setDiaSeleccionado(null);
+    if (calendarioAbiertoId === prof.id) {
+      setCalendarioAbiertoId(null);
+      return;
+    }
+    setCalendarioAbiertoId(prof.id);
+    setMesPorProfesional((prev) => {
+      if (prev[prof.id]) return prev;
+      return {
+        ...prev,
+        [prof.id]: obtenerMesInicial(prof.disponibilidad_por_fecha || {}),
+      };
+    });
+  };
+
+  const cambiarMes = (prof: Profesional, delta: number) => {
+    setDiaSeleccionado(null);
+    setMesPorProfesional((prev) => {
+      const actual = prev[prof.id] ?? obtenerMesInicial(prof.disponibilidad_por_fecha || {});
+      const fecha = new Date(actual.anio, actual.mesIdx + delta, 1);
+      return {
+        ...prev,
+        [prof.id]: { anio: fecha.getFullYear(), mesIdx: fecha.getMonth() },
+      };
     });
   };
 
@@ -108,11 +168,10 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
     setGuardando(true);
     try {
       await profesionalesService.eliminar(id, token, onCerrarSesion);
-      setExpandidos((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
+      if (calendarioAbiertoId === id) {
+        setCalendarioAbiertoId(null);
+        setDiaSeleccionado(null);
+      }
       await onActualizado();
       setAviso('Profesional eliminado.');
     } catch (err) {
@@ -231,52 +290,140 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
               </tr>
             ) : (
               profesionales.map((p) => {
-                const fechas = Object.keys(p.disponibilidad_por_fecha || {}).sort();
-                const estaExpandido = expandidos.has(p.id);
+                const disp = p.disponibilidad_por_fecha || {};
+                const fechas = Object.keys(disp).sort();
+                const abierto = calendarioAbiertoId === p.id;
+                const { anio, mesIdx } =
+                  mesPorProfesional[p.id] ?? obtenerMesInicial(disp);
+                const primerDiaSemana = (new Date(anio, mesIdx, 1).getDay() + 6) % 7;
+                const diasEnMes = new Date(anio, mesIdx + 1, 0).getDate();
+                const celdas: Array<{ iso: string; dia: number } | null> = [
+                  ...Array.from({ length: primerDiaSemana }, () => null),
+                  ...Array.from({ length: diasEnMes }, (_, i) => ({
+                    dia: i + 1,
+                    iso: construirFechaISO(anio, mesIdx, i + 1),
+                  })),
+                ];
+
                 return (
-                  <tr key={p.id}>
-                    <td><strong>{p.nombre}</strong></td>
-                    <td>{p.especialidad || '-'}</td>
-                    <td>{p.telefono || '-'}</td>
-                    <td className="duracion-tag">
-                      {fechas.length === 0 ? (
-                        'Sin fechas específicas'
-                      ) : (
-                        <>
+                  <React.Fragment key={p.id}>
+                    <tr>
+                      <td><strong>{p.nombre}</strong></td>
+                      <td>{p.especialidad || '-'}</td>
+                      <td>{p.telefono || '-'}</td>
+                      <td className="duracion-tag">
+                        {fechas.length === 0 ? (
+                          'Sin fechas específicas'
+                        ) : (
                           <button
                             type="button"
                             className="btn-sm btn-secundario"
-                            aria-expanded={estaExpandido}
-                            onClick={() => toggleDisponibilidad(p.id)}
+                            aria-expanded={abierto}
+                            onClick={() => toggleCalendario(p)}
                           >
-                            {estaExpandido ? 'Ocultar' : `Ver (${fechas.length})`}
+                            {abierto ? 'Ocultar calendario' : `Calendario (${fechas.length})`}
                           </button>
+                        )}
+                      </td>
+                      {esAdmin && (
+                        <td className="celda-acciones">
+                          <button
+                            type="button"
+                            className="btn-sm btn-eliminar"
+                            disabled={guardando}
+                            onClick={() => void handleEliminar(p.id)}
+                          >
+                            Borrar
+                          </button>
+                        </td>
+                      )}
+                    </tr>
 
-                          {estaExpandido && (
-                            <div style={{ marginTop: '0.4rem' }}>
-                              {fechas.map((f) => (
-                                <div key={f}>
-                                  {formatearFecha(f)}: {formatearFranjasDia(p.disponibilidad_por_fecha[f])}
+                    {abierto && (
+                      <tr className="fila-calendario-prof">
+                        <td colSpan={esAdmin ? 5 : 4}>
+                          <div className="calendario-prof-panel">
+                            <div className="calendario-prof-header">
+                              <button
+                                type="button"
+                                className="btn-sm btn-secundario"
+                                onClick={() => cambiarMes(p, -1)}
+                              >
+                                ‹ Mes anterior
+                              </button>
+                              <strong>
+                                {MESES_ES[mesIdx]} {anio} · {p.nombre}
+                              </strong>
+                              <button
+                                type="button"
+                                className="btn-sm btn-secundario"
+                                onClick={() => cambiarMes(p, 1)}
+                              >
+                                Mes siguiente ›
+                              </button>
+                            </div>
+
+                            <div className="calendario-prof-leyenda">
+                              <span className="cal-chip cal-chip-verde">Disponible</span>
+                              <span className="cal-chip cal-chip-gris">No disponible</span>
+                            </div>
+
+                            <div className="calendario-prof-grid">
+                              {DIAS_SEMANA_CORTOS.map((d) => (
+                                <div key={d} className="calendario-prof-dia-semana">
+                                  {d}
                                 </div>
                               ))}
+
+                              {celdas.map((celda, idx) => {
+                                if (!celda) {
+                                  return (
+                                    <div
+                                      key={`vacio-${construirClaveMes(anio, mesIdx)}-${idx}`}
+                                      className="calendario-prof-celda vacia"
+                                    />
+                                  );
+                                }
+                                const franjas = disp[celda.iso] ?? [];
+                                const disponible = franjas.length > 0;
+                                const seleccionado = diaSeleccionado === celda.iso;
+
+                                return (
+                                  <button
+                                    key={celda.iso}
+                                    type="button"
+                                    className={`calendario-prof-celda ${
+                                      disponible ? 'disponible' : 'no-disponible'
+                                    } ${seleccionado ? 'seleccionada' : ''}`}
+                                    onClick={() => setDiaSeleccionado(celda.iso)}
+                                    title={
+                                      disponible
+                                        ? `${formatearFecha(celda.iso)}: ${formatearFranjasDia(franjas)}`
+                                        : `${formatearFecha(celda.iso)}: Sin disponibilidad`
+                                    }
+                                  >
+                                    <span className="cal-dia-num">{celda.dia}</span>
+                                    <span className="cal-dia-horario">
+                                      {disponible ? formatearFranjasDia(franjas) : 'No disp.'}
+                                    </span>
+                                  </button>
+                                );
+                              })}
                             </div>
-                          )}
-                        </>
-                      )}
-                    </td>
-                    {esAdmin && (
-                      <td className="celda-acciones">
-                        <button
-                          type="button"
-                          className="btn-sm btn-eliminar"
-                          disabled={guardando}
-                          onClick={() => void handleEliminar(p.id)}
-                        >
-                          Borrar
-                        </button>
-                      </td>
+
+                            {diaSeleccionado && (
+                              <div className="calendario-prof-detalle">
+                                <strong>{formatearFecha(diaSeleccionado)}:</strong>{' '}
+                                {(disp[diaSeleccionado] ?? []).length > 0
+                                  ? formatearFranjasDia(disp[diaSeleccionado])
+                                  : 'Sin disponibilidad cargada (gris)'}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
                     )}
-                  </tr>
+                  </React.Fragment>
                 );
               })
             )}
