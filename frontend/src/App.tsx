@@ -85,6 +85,32 @@ const turnoToPayload = (
   };
 };
 
+const construirPatchPaciente = (editado: Turno): Partial<TurnoPayload> => {
+  const tieneOs = Boolean(editado.tiene_obra_social);
+  return {
+    nombre: editado.nombre,
+    telefono: editado.telefono,
+    dni: editado.dni || '',
+    fecha_nacimiento: editado.fecha_nacimiento || '',
+    edad: calcularEdad(editado.fecha_nacimiento) ?? editado.edad ?? null,
+    tiene_obra_social: tieneOs,
+    obra_social: tieneOs ? editado.obra_social || null : null,
+    plan: tieneOs ? editado.plan || null : null,
+    nro_afiliado: tieneOs ? editado.nro_afiliado || null : null,
+    direccion_obra_social: tieneOs ? editado.direccion_obra_social || null : null,
+  };
+};
+
+const coincideConPaciente = (
+  turno: Turno,
+  clavesObjetivo: Set<string>,
+  dniObjetivo: string
+): boolean => {
+  if (dniObjetivo && normalizarTexto(turno.dni) === dniObjetivo) return true;
+  const claveTurno = obtenerClavePaciente(turno.nombre, turno.dni);
+  return Boolean(claveTurno && clavesObjetivo.has(claveTurno));
+};
+
 export function App() {
   const hoyISO = useMemo(() => obtenerHoyISO(), []);
 
@@ -120,6 +146,10 @@ export function App() {
   // Modales
   const [turnoDetalle, setTurnoDetalle] = useState<Turno | null>(null);
   const [turnoEditando, setTurnoEditando] = useState<Turno | null>(null);
+  const [claveOriginalEdicion, setClaveOriginalEdicion] = useState<{
+    clave: string;
+    dni: string;
+  }>({ clave: '', dni: '' });
   const [turnoFicha, setTurnoFicha] = useState<Turno | null>(null);
   const [errorFicha, setErrorFicha] = useState<string | null>(null);
 
@@ -149,6 +179,7 @@ export function App() {
     setMensajeExito(null);
     setTurnoDetalle(null);
     setTurnoEditando(null);
+    setClaveOriginalEdicion({ clave: '', dni: '' });
     setTurnoFicha(null);
   }, []);
 
@@ -286,6 +317,14 @@ export function App() {
     [ahoraTickMs, recordatoriosLocales, turnos]
   );
 
+  const abrirModalEdicion = useCallback((turno: Turno) => {
+    setClaveOriginalEdicion({
+      clave: obtenerClavePaciente(turno.nombre, turno.dni),
+      dni: normalizarTexto(turno.dni),
+    });
+    setTurnoEditando({ ...turno });
+  }, []);
+
   // Handlers CRUD turnos
   const handleCrearTurno = useCallback(
     async (payload: TurnoPayload) => {
@@ -346,7 +385,46 @@ export function App() {
         sesion.token,
         cerrarSesion
       );
-      setTurnos((prev) => prev.map((t) => (t.id === actualizado.id ? actualizado : t)));
+
+      // Propagar datos del paciente a todos sus otros turnos
+      const clavesObjetivo = new Set<string>();
+      if (claveOriginalEdicion.clave) clavesObjetivo.add(claveOriginalEdicion.clave);
+      const claveNueva = obtenerClavePaciente(actualizado.nombre, actualizado.dni);
+      if (claveNueva) clavesObjetivo.add(claveNueva);
+      const dniObjetivo =
+        normalizarTexto(actualizado.dni) || claveOriginalEdicion.dni;
+
+      const patchPaciente = construirPatchPaciente(actualizado);
+      const hermanos = turnos.filter(
+        (t) =>
+          t.id !== actualizado.id &&
+          coincideConPaciente(t, clavesObjetivo, dniObjetivo)
+      );
+
+      let actualizadosExtra: Turno[] = [];
+      if (hermanos.length > 0) {
+        const resultados = await Promise.allSettled(
+          hermanos.map((h) =>
+            turnosService.actualizar(
+              h.id,
+              turnoToPayload(h, patchPaciente),
+              sesion.token,
+              cerrarSesion
+            )
+          )
+        );
+        actualizadosExtra = resultados
+          .filter((r): r is PromiseFulfilledResult<Turno> => r.status === 'fulfilled')
+          .map((r) => r.value);
+      }
+
+      const mapaActualizados = new Map<number, Turno>([
+        [actualizado.id, actualizado],
+        ...actualizadosExtra.map((t) => [t.id, t] as const),
+      ]);
+
+      setTurnos((prev) => prev.map((t) => mapaActualizados.get(t.id) ?? t));
+
       if (actualizado.estado === 'Pago') {
         setRecordatoriosLocales((prev) => {
           const next = { ...prev };
@@ -355,7 +433,12 @@ export function App() {
         });
       }
       setTurnoEditando(null);
-      setMensajeExito('Turno actualizado.');
+      setClaveOriginalEdicion({ clave: '', dni: '' });
+      setMensajeExito(
+        actualizadosExtra.length > 0
+          ? `Turno actualizado y datos sincronizados en ${actualizadosExtra.length} turno(s) más.`
+          : 'Turno actualizado.'
+      );
     } finally {
       liberarOcupado(clave);
     }
@@ -441,6 +524,24 @@ export function App() {
     marcarOcupado(clave);
     try {
       await turnosService.guardarFicha(turnoFicha.id, ficha, sesion.token, cerrarSesion);
+
+      const clavePaciente = obtenerClavePaciente(turnoFicha.nombre, turnoFicha.dni);
+      const dniPaciente = normalizarTexto(turnoFicha.dni);
+      const clavesObjetivo = new Set<string>(clavePaciente ? [clavePaciente] : []);
+      const hermanos = turnos.filter(
+        (t) =>
+          t.id !== turnoFicha.id &&
+          coincideConPaciente(t, clavesObjetivo, dniPaciente)
+      );
+
+      if (hermanos.length > 0) {
+        await Promise.allSettled(
+          hermanos.map((h) =>
+            turnosService.guardarFicha(h.id, ficha, sesion.token, cerrarSesion)
+          )
+        );
+      }
+
       await sincronizarTurnos(sesion.token);
       setTurnoFicha(null);
       setMensajeExito('Ficha odontológica guardada.');
@@ -586,7 +687,7 @@ export function App() {
           setErrorFicha(null);
           setTurnoFicha(t);
         }}
-        onEditarTurno={setTurnoEditando}
+        onEditarTurno={abrirModalEdicion}
         onEliminarTurno={(t) => void handleEliminarTurno(t)}
       />
 
@@ -606,7 +707,7 @@ export function App() {
           setErrorFicha(null);
           setTurnoFicha(t);
         }}
-        onEditarTurno={setTurnoEditando}
+        onEditarTurno={abrirModalEdicion}
         onEliminarTurno={(t) => void handleEliminarTurno(t)}
       />
 
@@ -713,11 +814,33 @@ export function App() {
               />
             </div>
             <div className="modal-campo">
+              <label>DNI</label>
+              <input
+                value={turnoEditando.dni || ''}
+                onChange={(e) =>
+                  setTurnoEditando({ ...turnoEditando, dni: e.target.value })
+                }
+              />
+            </div>
+            <div className="modal-campo">
               <label>Teléfono</label>
               <input
                 value={turnoEditando.telefono || ''}
                 onChange={(e) =>
                   setTurnoEditando({ ...turnoEditando, telefono: e.target.value })
+                }
+              />
+            </div>
+            <div className="modal-campo">
+              <label>Fecha de nacimiento</label>
+              <input
+                type="date"
+                value={turnoEditando.fecha_nacimiento || ''}
+                onChange={(e) =>
+                  setTurnoEditando({
+                    ...turnoEditando,
+                    fecha_nacimiento: e.target.value,
+                  })
                 }
               />
             </div>
