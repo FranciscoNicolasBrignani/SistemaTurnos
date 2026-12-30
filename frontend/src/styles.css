@@ -1176,3 +1176,31 @@ td.celda-acciones {
   visibility: visible;
   opacity: 1;
 }
+
+.leyenda-sin-marcar .swatch {
+  background-color: #ffffff;
+}
+.leyenda-sin-marcar span {
+  color: #334155;
+}
+
+.leyenda-caries .swatch {
+  background-color: #e53935;
+}
+.leyenda-caries span {
+  color: #b91c1c;
+}
+
+.leyenda-arreglado .swatch {
+  background-color: #1e88e5;
+}
+.leyenda-arreglado span {
+  color: #1d4ed8;
+}
+
+.leyenda-ausente .swatch {
+  background-color: #616161;
+}
+.leyenda-ausente span {
+  color: #475569;
+}

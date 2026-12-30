@@ -201,18 +201,18 @@ interface RegistroRecordatorio {
 
 type FilaFranja =
   | {
-      tipo: 'turno';
-      key: string;
-      ordenMin: number;
-      turno: Turno;
-    }
+    tipo: 'turno';
+    key: string;
+    ordenMin: number;
+    turno: Turno;
+  }
   | {
-      tipo: 'slot';
-      key: string;
-      ordenMin: number;
-      slot: string;
-      ocupadoReal: boolean;
-    };
+    tipo: 'slot';
+    key: string;
+    ordenMin: number;
+    slot: string;
+    ocupadoReal: boolean;
+  };
 
 const normalizarDni = (dni?: string): string =>
   (dni || '').replace(/\D+/g, '').trim();
@@ -818,19 +818,19 @@ function App() {
     setFichaDraft(
       fichaBase
         ? {
-            odontograma: { ...(fichaBase.odontograma || {}) },
-            diagnostico: fichaBase.diagnostico || '',
-            notas_doctor: fichaBase.notas_doctor || '',
-            matricula: fichaBase.matricula || '',
-            fecha_ficha: fichaBase.fecha_ficha || turno.fecha || hoyISO,
-          }
+          odontograma: { ...(fichaBase.odontograma || {}) },
+          diagnostico: fichaBase.diagnostico || '',
+          notas_doctor: fichaBase.notas_doctor || '',
+          matricula: fichaBase.matricula || '',
+          fecha_ficha: fichaBase.fecha_ficha || turno.fecha || hoyISO,
+        }
         : {
-            odontograma: {},
-            diagnostico: '',
-            notas_doctor: '',
-            matricula: '',
-            fecha_ficha: turno.fecha || hoyISO,
-          }
+          odontograma: {},
+          diagnostico: '',
+          notas_doctor: '',
+          matricula: '',
+          fecha_ficha: turno.fecha || hoyISO,
+        }
     );
   };
 
@@ -905,11 +905,11 @@ function App() {
       modoAuth === 'login'
         ? { username: usuarioIngresado, password: authPassword }
         : {
-            nombre: authNombre.trim(),
-            email: usuarioIngresado,
-            password: authPassword,
-            rol: 'recepcion',
-          };
+          nombre: authNombre.trim(),
+          email: usuarioIngresado,
+          password: authPassword,
+          rol: 'recepcion',
+        };
 
     try {
       const response = await fetch(url, {
@@ -933,7 +933,7 @@ function App() {
       if (modoAuth === 'register') {
         setAuthAviso(
           data?.message ||
-            'Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión.'
+          'Solicitud enviada. El administrador debe aprobar tu cuenta antes de iniciar sesión.'
         );
         setAuthPassword('');
         setAuthNombre('');
@@ -945,7 +945,7 @@ function App() {
       if (!data?.access_token) {
         setAuthError(
           data?.message ||
-            'Tu cuenta aún no tiene acceso habilitado. Consultá con el administrador.'
+          'Tu cuenta aún no tiene acceso habilitado. Consultá con el administrador.'
         );
         setCargandoAuth(false);
         return;
@@ -1252,7 +1252,7 @@ function App() {
           !esAdmin ||
           filtroRecepcionista === 'TODOS' ||
           (t.creado_por_nombre || '').trim().toLowerCase() ===
-            filtroRecepcionista.toLowerCase();
+          filtroRecepcionista.toLowerCase();
         return (
           coincidePaciente &&
           mismoProf &&
@@ -1299,7 +1299,7 @@ function App() {
           !esAdmin ||
           filtroRecepcionista === 'TODOS' ||
           (t.creado_por_nombre || '').trim().toLowerCase() ===
-            filtroRecepcionista.toLowerCase();
+          filtroRecepcionista.toLowerCase();
         return (
           mismoProf &&
           coincideMedio &&
@@ -1782,7 +1782,7 @@ function App() {
         !esAdmin ||
         filtroRecepcionista === 'TODOS' ||
         (t.creado_por_nombre || '').trim().toLowerCase() ===
-          filtroRecepcionista.toLowerCase();
+        filtroRecepcionista.toLowerCase();
       return (
         mismaFecha &&
         mismoProf &&
@@ -2212,9 +2212,8 @@ function App() {
     idsOcupados.has('crear-profesional') ||
     (editandoProfId !== null && idsOcupados.has(`editar-profesional-${editandoProfId}`));
 
-  const claseMensajeError = `mensaje-error ${
-    mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
-  }`;
+  const claseMensajeError = `mensaje-error ${mensajeError?.includes('ya pasó') ? 'mensaje-fecha-pasada' : ''
+    }`;
 
   const pendientesAdminCount = useMemo(
     () => usuariosAdmin.filter((u) => u.estado_aprobacion === 'pendiente').length,
@@ -2455,9 +2454,8 @@ function App() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${
-                          estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                        }`}
+                        className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                          }`}
                       >
                         {estaPagado
                           ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -2711,11 +2709,10 @@ function App() {
                         <td>{u.rol}</td>
                         <td>
                           <span
-                            className={`badge ${
-                              estadoUsr === 'aprobado'
+                            className={`badge ${estadoUsr === 'aprobado'
                                 ? 'estado-pago'
                                 : 'estado-falta-pagar'
-                            }`}
+                              }`}
                           >
                             {estadoUsr}
                           </span>
@@ -2879,7 +2876,7 @@ function App() {
 
                   const tieneHorario = Boolean(
                     dispPorFecha[celda.fechaISO] &&
-                      dispPorFecha[celda.fechaISO].length > 0
+                    dispPorFecha[celda.fechaISO].length > 0
                   );
                   const esDiaActivo = fechaActivaEdicion === celda.fechaISO;
 
@@ -2888,9 +2885,8 @@ function App() {
                       key={celda.fechaISO}
                       type="button"
                       disabled={guardandoProfesional}
-                      className={`calendario-celda dia-btn ${
-                        tieneHorario ? 'seleccionado' : ''
-                      } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-btn ${tieneHorario ? 'seleccionado' : ''
+                        } ${esDiaActivo ? 'dia-activo-editor' : ''}`}
                       onClick={() => seleccionarDiaEnEditor(celda.fechaISO!)}
                     >
                       {celda.dia}
@@ -3724,9 +3720,8 @@ function App() {
                         </td>
                         <td>
                           <span
-                            className={`badge ${
-                              estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                            }`}
+                            className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                              }`}
                           >
                             {estaPagado
                               ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -3834,9 +3829,8 @@ function App() {
                         </td>
                         <td>
                           <span
-                            className={`badge ${
-                              estaPagado ? 'estado-pago' : 'estado-falta-pagar'
-                            }`}
+                            className={`badge ${estaPagado ? 'estado-pago' : 'estado-falta-pagar'
+                              }`}
                           >
                             {estaPagado
                               ? `Pagó (${formatearMoneda(turno.valor)})`
@@ -4015,7 +4009,7 @@ function App() {
                   }
                   const franjas =
                     profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                      celda.fechaISO
+                    celda.fechaISO
                     ] || [];
                   const activo = fechaConsultadaProf === celda.fechaISO;
 
@@ -4023,9 +4017,8 @@ function App() {
                     <button
                       key={celda.fechaISO}
                       type="button"
-                      className={`calendario-celda dia-btn ${
-                        franjas.length > 0 ? 'seleccionado' : ''
-                      } ${activo ? 'dia-activo-editor' : ''}`}
+                      className={`calendario-celda dia-btn ${franjas.length > 0 ? 'seleccionado' : ''
+                        } ${activo ? 'dia-activo-editor' : ''}`}
                       onClick={() => setFechaConsultadaProf(celda.fechaISO)}
                     >
                       {celda.dia}
@@ -4040,7 +4033,7 @@ function App() {
                     {formatearFecha(fechaConsultadaProf)}:{' '}
                     {formatearFranjasDia(
                       profesionalViendoCalendario.disponibilidad_por_fecha?.[
-                        fechaConsultadaProf
+                      fechaConsultadaProf
                       ]
                     )}
                   </strong>
@@ -4267,9 +4260,8 @@ function App() {
                 <small className="ficha-subtitulo">
                   DNI: {turnoFicha.dni || '-'} · Tel: {turnoFicha.telefono || '-'}
                   {turnoFicha.tiene_obra_social && turnoFicha.obra_social
-                    ? ` · OS: ${turnoFicha.obra_social}${
-                        turnoFicha.plan ? ` (${turnoFicha.plan})` : ''
-                      }`
+                    ? ` · OS: ${turnoFicha.obra_social}${turnoFicha.plan ? ` (${turnoFicha.plan})` : ''
+                    }`
                     : ''}
                 </small>
               </div>
@@ -4287,21 +4279,21 @@ function App() {
               <span className="ficha-leyenda-titulo">
                 Cómo usar (clic en cada cara para rotar):
               </span>
-              <span className="leyenda-item">
-                <i className="swatch" style={{ backgroundColor: '#ffffff' }} />
-                Sin marcar
+              <span className="leyenda-item leyenda-sin-marcar">
+                <i className="swatch" />
+                <span>Sin marcar</span>
               </span>
-              <span className="leyenda-item">
-                <i className="swatch" style={{ backgroundColor: '#e53935' }} />
-                Caries (rojo)
+              <span className="leyenda-item leyenda-caries">
+                <i className="swatch" />
+                <span>Caries</span>
               </span>
-              <span className="leyenda-item">
-                <i className="swatch" style={{ backgroundColor: '#1e88e5' }} />
-                Arreglado (azul)
+              <span className="leyenda-item leyenda-arreglado">
+                <i className="swatch" />
+                <span>Arreglado</span>
               </span>
-              <span className="leyenda-item">
-                <i className="swatch" style={{ backgroundColor: '#616161' }} />
-                Ausente / faltante (gris)
+              <span className="leyenda-item leyenda-ausente">
+                <i className="swatch" />
+                <span>Ausente / faltante</span>
               </span>
             </div>
 
