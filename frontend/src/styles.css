@@ -1006,10 +1006,29 @@ td.celda-acciones {
 .ficha-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  width: 100%;
   border-bottom: 1px solid #cbd5e1;
   padding-bottom: 10px;
   margin-bottom: 14px;
+}
+
+.modal-contenido.modal-ficha .ficha-header > div {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.modal-contenido.modal-ficha .ficha-header button {
+  flex: 0 0 auto;
+}
+
+.ficha-subtitulo {
+  display: block;
+  color: #475569;
+  font-size: 0.84rem;
+  margin-top: 2px;
 }
 
 .ficha-datos-paciente {
@@ -1028,9 +1047,47 @@ td.celda-acciones {
   margin-bottom: 12px;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
   align-items: center;
+  width: 100%;
 }
+
+.ficha-leyenda-titulo {
+  font-weight: 700;
+  color: #0f172a;
+  margin-right: 4px;
+}
+
+.leyenda-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-weight: 600;
+}
+
+.leyenda-item .swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid #334155;
+  display: inline-block;
+}
+
+.leyenda-sin-marcar .swatch { background-color: #ffffff; }
+.leyenda-sin-marcar span { color: #334155; }
+
+.leyenda-caries .swatch { background-color: #e53935; }
+.leyenda-caries span { color: #b91c1c; }
+
+.leyenda-arreglado .swatch { background-color: #1e88e5; }
+.leyenda-arreglado span { color: #1d4ed8; }
+
+.leyenda-ausente .swatch { background-color: #616161; }
+.leyenda-ausente span { color: #475569; }
 
 .odontograma-bloque,
 .odontograma-grid {
@@ -1117,92 +1174,9 @@ td.celda-acciones {
   }
 }
 
-@media print {
-  body {
-    background: #ffffff;
-    padding: 0;
-  }
-
-  .app-container,
-  .modal-overlay,
-  .modal-backdrop {
-    position: static;
-    background: #ffffff;
-    padding: 0;
-  }
-
-  .modal-botones,
-  button {
-    display: none !important;
-  }
-
-  .modal-contenido.modal-ficha {
-    box-shadow: none;
-    border: none;
-    max-height: none;
-    width: 100%;
-  }
-}
-
-.modal-contenido.modal-ficha .ficha-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  width: 100%;
-  border-bottom: 1px solid #cbd5e1;
-  padding-bottom: 10px;
-  margin-bottom: 14px;
-}
-
-.modal-contenido.modal-ficha .ficha-header > div {
-  flex: 1 1 260px;
-  min-width: 0;
-}
-
-.modal-contenido.modal-ficha .ficha-header button {
-  flex: 0 0 auto;
-}
-
-.modal-contenido.modal-ficha .ficha-leyenda {
-  display: flex !important;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
-  width: 100%;
-  margin-bottom: 12px;
-  font-size: 0.85rem;
-  visibility: visible;
-  opacity: 1;
-}
-
-.leyenda-sin-marcar .swatch {
-  background-color: #ffffff;
-}
-.leyenda-sin-marcar span {
-  color: #334155;
-}
-
-.leyenda-caries .swatch {
-  background-color: #e53935;
-}
-.leyenda-caries span {
-  color: #b91c1c;
-}
-
-.leyenda-arreglado .swatch {
-  background-color: #1e88e5;
-}
-.leyenda-arreglado span {
-  color: #1d4ed8;
-}
-
-.leyenda-ausente .swatch {
-  background-color: #616161;
-}
-.leyenda-ausente span {
-  color: #475569;
+/* Área de impresión dedicada (portal en document.body) */
+.ficha-print-area {
+  display: none;
 }
 
 @media print {
@@ -1213,7 +1187,7 @@ td.celda-acciones {
 
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 7mm;
   }
 
   html,
@@ -1225,40 +1199,20 @@ td.celda-acciones {
     overflow: visible !important;
   }
 
-  /* Oculta el resto de la app sin dejar páginas en blanco */
-  body > *:not(.modal-backdrop):not(#modal-root),
-  .app-container > *:not(.modal-backdrop) {
+  body > *:not(.ficha-print-area) {
     display: none !important;
   }
 
-  .modal-backdrop {
-    position: static !important;
-    inset: auto !important;
-    display: block !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    background: #ffffff !important;
-    backdrop-filter: none !important;
-    animation: none !important;
-  }
-
-  .modal-contenido.modal-ficha {
-    position: static !important;
+  .ficha-print-area {
     display: flex !important;
-    flex-direction: column !important;
-    gap: 8px !important;
-    width: 100% !important;
-    max-width: none !important;
-    max-height: none !important;
-    overflow: visible !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    border: none !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    background: #ffffff !important;
-    break-inside: avoid;
-    page-break-inside: avoid;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    background: #ffffff;
+    color: #0f172a;
+    padding: 0;
+    margin: 0;
+    zoom: 0.9;
   }
 
   .no-print,
@@ -1266,73 +1220,73 @@ td.celda-acciones {
     display: none !important;
   }
 
-  /* Compactar para que entre todo en 1 sola hoja */
-  .ficha-header {
-    padding-bottom: 6px !important;
-    margin-bottom: 4px !important;
+  .ficha-print-area .ficha-header {
+    padding-bottom: 6px;
+    margin-bottom: 2px;
   }
 
-  .ficha-header h3 {
-    font-size: 1.05rem !important;
+  .ficha-print-area .ficha-header h3 {
+    font-size: 1.05rem;
   }
 
-  .ficha-leyenda {
-    margin-bottom: 4px !important;
-    font-size: 0.76rem !important;
-    gap: 6px !important;
+  .ficha-print-area .ficha-leyenda {
+    margin-bottom: 2px;
+    font-size: 0.76rem;
+    gap: 6px;
   }
 
-  .odontograma-bloque,
-  .odontograma-grid {
-    padding: 8px 10px !important;
-    margin-bottom: 4px !important;
-    gap: 6px !important;
-    overflow: visible !important;
+  .ficha-print-area .odontograma-bloque,
+  .ficha-print-area .odontograma-grid {
+    padding: 6px 8px;
+    margin: 0;
+    gap: 5px;
+    overflow: visible;
+    border-color: #334155;
   }
 
-  .odontograma-fila,
-  .arcada-fila {
-    gap: 10px !important;
-    min-width: 0 !important;
+  .ficha-print-area .odontograma-fila,
+  .ficha-print-area .arcada-fila {
+    gap: 8px;
+    min-width: 0;
   }
 
-  .cuadrante,
-  .cuadrante-bloque {
-    gap: 2px !important;
+  .ficha-print-area .cuadrante,
+  .ficha-print-area .cuadrante-bloque {
+    gap: 2px;
   }
 
-  .diente-num {
-    font-size: 0.62rem !important;
+  .ficha-print-area .diente-num {
+    font-size: 0.6rem;
   }
 
-  .diente-svg {
-    width: 22px !important;
-    height: 22px !important;
+  .ficha-print-area .diente-svg {
+    width: 21px;
+    height: 21px;
   }
 
-  .ficha-datos-paciente {
-    padding: 6px 10px !important;
-    margin-bottom: 4px !important;
-    gap: 8px !important;
+  .ficha-print-area .ficha-datos-paciente {
+    padding: 6px 10px;
+    margin-bottom: 2px;
+    gap: 8px;
     break-inside: avoid;
   }
 
-  .modal-contenido.modal-ficha .modal-campo {
-    margin-bottom: 2px !important;
-    gap: 2px !important;
+  .ficha-print-area .modal-campo {
+    margin-bottom: 2px;
+    gap: 2px;
     break-inside: avoid;
   }
 
-  .modal-contenido.modal-ficha textarea {
-    min-height: 44px !important;
-    height: 48px !important;
-    padding: 6px 8px !important;
-    font-size: 0.82rem !important;
-    resize: none !important;
+  .ficha-print-area textarea {
+    min-height: 38px;
+    height: 42px;
+    padding: 5px 8px;
+    font-size: 0.8rem;
+    resize: none;
   }
 
-  .modal-contenido.modal-ficha input {
-    padding: 5px 8px !important;
-    font-size: 0.82rem !important;
+  .ficha-print-area input {
+    padding: 4px 8px;
+    font-size: 0.8rem;
   }
 }
