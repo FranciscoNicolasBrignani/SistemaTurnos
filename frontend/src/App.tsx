@@ -101,12 +101,15 @@ const construirPatchPaciente = (editado: Turno): Partial<TurnoPayload> => {
   };
 };
 
+const normalizarBusqueda = (valor: unknown): string =>
+  normalizarTexto(String(valor ?? '')).replace(/[.\-]/g, '');
+
 const coincideConPaciente = (
   turno: Turno,
   clavesObjetivo: Set<string>,
   dniObjetivo: string
 ): boolean => {
-  if (dniObjetivo && normalizarTexto(turno.dni) === dniObjetivo) return true;
+  if (dniObjetivo && normalizarBusqueda(turno.dni) === dniObjetivo) return true;
   const claveTurno = obtenerClavePaciente(turno.nombre, turno.dni);
   return Boolean(claveTurno && clavesObjetivo.has(claveTurno));
 };
@@ -320,7 +323,7 @@ export function App() {
   const abrirModalEdicion = useCallback((turno: Turno) => {
     setClaveOriginalEdicion({
       clave: obtenerClavePaciente(turno.nombre, turno.dni),
-      dni: normalizarTexto(turno.dni),
+      dni: normalizarBusqueda(turno.dni),
     });
     setTurnoEditando({ ...turno });
   }, []);
@@ -392,7 +395,7 @@ export function App() {
       const claveNueva = obtenerClavePaciente(actualizado.nombre, actualizado.dni);
       if (claveNueva) clavesObjetivo.add(claveNueva);
       const dniObjetivo =
-        normalizarTexto(actualizado.dni) || claveOriginalEdicion.dni;
+        normalizarBusqueda(actualizado.dni) || claveOriginalEdicion.dni;
 
       const patchPaciente = construirPatchPaciente(actualizado);
       const hermanos = turnos.filter(
@@ -526,7 +529,7 @@ export function App() {
       await turnosService.guardarFicha(turnoFicha.id, ficha, sesion.token, cerrarSesion);
 
       const clavePaciente = obtenerClavePaciente(turnoFicha.nombre, turnoFicha.dni);
-      const dniPaciente = normalizarTexto(turnoFicha.dni);
+      const dniPaciente = normalizarBusqueda(turnoFicha.dni);
       const clavesObjetivo = new Set<string>(clavePaciente ? [clavePaciente] : []);
       const hermanos = turnos.filter(
         (t) =>
@@ -553,18 +556,22 @@ export function App() {
   };
 
   const turnosFiltrados = useMemo(() => {
-    const q = normalizarTexto(filtros.busqueda);
+    const q = normalizarBusqueda(filtros.busqueda);
     return turnos.filter((t) => {
-      if (filtros.fecha && t.fecha !== filtros.fecha) return false;
+      if (filtros.fecha && !q && t.fecha !== filtros.fecha) return false;
       if (filtros.profesional && t.profesional !== filtros.profesional) return false;
       if (filtros.estado && t.estado !== filtros.estado) return false;
       if (filtros.medioPago && t.medio_pago !== filtros.medioPago) return false;
       if (filtros.aviso && t.aviso !== filtros.aviso) return false;
       if (q) {
-        const hayMatch =
-          normalizarTexto(t.nombre).includes(q) ||
-          normalizarTexto(t.dni).includes(q) ||
-          normalizarTexto(t.prestacion).includes(q);
+        const campos = [
+          t.nombre,
+          t.dni,
+          t.prestacion,
+          t.profesional,
+          t.obra_social,
+        ];
+        const hayMatch = campos.some((c) => normalizarBusqueda(c).includes(q));
         if (!hayMatch) return false;
       }
       return true;
