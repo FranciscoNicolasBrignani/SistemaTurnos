@@ -108,7 +108,7 @@ const RAW_API_URL =
     ?.VITE_API_URL || 'https://agenda-consultorio-api-9hcl.onrender.com';
 
 const API_BASE = RAW_API_URL.replace(/\/+$/, '');
-const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
+const DOS_HORAS_MS = 60 * 1000; // PRUEBA: 1 minuto (volver a 2 * 60 * 60 * 1000)
 const INTERVALO_SYNC_HTTP_MS = 10000;
 const STORAGE_RECORDATORIOS_KEY = 'recordatorios_falta_pago_v1';
 const STORAGE_SESION_KEY = 'agenda_sesion_usuario_v1';
