@@ -26,9 +26,19 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
   const [desde, setDesde] = useState('09:00');
   const [hasta, setHasta] = useState('13:00');
   const [dispDraft, setDispDraft] = useState<DisponibilidadPorFecha>({});
+  const [expandidos, setExpandidos] = useState<Set<number>>(() => new Set());
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+
+  const toggleDisponibilidad = (id: number) => {
+    setExpandidos((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const agregarFranjaFecha = () => {
     setError(null);
@@ -98,6 +108,11 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
     setGuardando(true);
     try {
       await profesionalesService.eliminar(id, token, onCerrarSesion);
+      setExpandidos((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       await onActualizado();
       setAviso('Profesional eliminado.');
     } catch (err) {
@@ -217,19 +232,37 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
             ) : (
               profesionales.map((p) => {
                 const fechas = Object.keys(p.disponibilidad_por_fecha || {}).sort();
+                const estaExpandido = expandidos.has(p.id);
                 return (
                   <tr key={p.id}>
                     <td><strong>{p.nombre}</strong></td>
                     <td>{p.especialidad || '-'}</td>
                     <td>{p.telefono || '-'}</td>
                     <td className="duracion-tag">
-                      {fechas.length === 0
-                        ? 'Sin fechas específicas'
-                        : fechas.map((f) => (
-                            <div key={f}>
-                              {formatearFecha(f)}: {formatearFranjasDia(p.disponibilidad_por_fecha[f])}
+                      {fechas.length === 0 ? (
+                        'Sin fechas específicas'
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-sm btn-secundario"
+                            aria-expanded={estaExpandido}
+                            onClick={() => toggleDisponibilidad(p.id)}
+                          >
+                            {estaExpandido ? 'Ocultar' : `Ver (${fechas.length})`}
+                          </button>
+
+                          {estaExpandido && (
+                            <div style={{ marginTop: '0.4rem' }}>
+                              {fechas.map((f) => (
+                                <div key={f}>
+                                  {formatearFecha(f)}: {formatearFranjasDia(p.disponibilidad_por_fecha[f])}
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          )}
+                        </>
+                      )}
                     </td>
                     {esAdmin && (
                       <td className="celda-acciones">
