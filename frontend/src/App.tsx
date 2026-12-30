@@ -436,7 +436,8 @@ const validarFechaYHora = (
   fechaStr: string,
   horaStr: string,
   duracionMin: number,
-  profConfig?: Profesional
+  profConfig?: Profesional,
+  permitirFechaPasada = false
 ): string | null => {
   if (!fechaStr || !horaStr) {
     return 'Debes completar la fecha y el horario.';
@@ -452,7 +453,7 @@ const validarFechaYHora = (
   const fechaElegida = new Date(anio, mes - 1, dia, horas, minutos, 0, 0);
   const ahora = new Date();
 
-  if (fechaElegida < ahora) {
+  if (!permitirFechaPasada && fechaElegida < ahora) {
     return 'No podés asignar un turno en una fecha u horario que ya pasó.';
   }
 
@@ -1863,7 +1864,8 @@ function App() {
       turnoEditando.fecha,
       turnoEditando.hora,
       dur,
-      profObj
+      profObj,
+      true
     );
     if (errorValidacion) {
       setMensajeError(errorValidacion);

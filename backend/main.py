@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -78,6 +79,10 @@ def _adaptar_sql(sql: str) -> str:
     if not USE_POSTGRES:
         return sql
     return sql.replace("?", "%s")
+
+
+def _normalizar_dni(dni: Optional[str]) -> str:
+    return re.sub(r"\D+", "", dni or "").strip()
 
 
 def calcular_edad_desde_fecha_nac(fecha_nac: Optional[str]) -> Optional[int]:
@@ -909,23 +914,24 @@ async def crear_turno(
         else None
     )
 
-    dni_limpio = payload.dni.strip().lower()
+    dni_norm = _normalizar_dni(payload.dni)
     nombre_limpio = payload.nombre.strip().lower()
 
     with get_conn() as conn:
         if ficha_json is None:
             prev_ficha = None
-            if dni_limpio:
-                prev_ficha = conn.execute(
+            if dni_norm:
+                candidatos = conn.execute(
                     """
-                    SELECT ficha_clinica FROM turnos
-                    WHERE LOWER(TRIM(COALESCE(dni, ''))) = ?
-                      AND ficha_clinica IS NOT NULL
-                    ORDER BY fecha DESC, hora DESC, id DESC
-                    LIMIT 1;
-                    """,
-                    (dni_limpio,),
-                ).fetchone()
+                    SELECT dni, ficha_clinica FROM turnos
+                    WHERE ficha_clinica IS NOT NULL
+                    ORDER BY fecha DESC, hora DESC, id DESC;
+                    """
+                ).fetchall()
+                prev_ficha = next(
+                    (c for c in candidatos if _normalizar_dni(c.get("dni")) == dni_norm),
+                    None,
+                )
             elif nombre_limpio:
                 prev_ficha = conn.execute(
                     """
@@ -993,6 +999,13 @@ async def actualizar_turno(
     payload: TurnoUpdate,
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    if payload.medio_pago not in MEDIOS_PAGO_VALIDOS:
+        raise HTTPException(status_code=400, detail="Medio de pago inválido.")
+    if payload.estado not in ESTADOS_VALIDOS:
+        raise HTTPException(status_code=400, detail="Estado de turno inválido.")
+    if payload.aviso not in AVISOS_VALIDOS:
+        raise HTTPException(status_code=400, detail="Tipo de aviso inválido.")
+
     with get_conn() as conn:
         existente = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
         if not existente:
@@ -1079,18 +1092,29 @@ async def guardar_ficha_clinica(
         if not existente:
             raise HTTPException(status_code=404, detail="Turno no encontrado.")
 
-        dni_limpio = (existente.get("dni") or "").strip().lower()
+        dni_norm = _normalizar_dni(existente.get("dni"))
         nombre_limpio = (existente.get("nombre") or "").strip().lower()
 
-        if dni_limpio:
-            conn.execute(
-                """
-                UPDATE turnos
-                SET ficha_clinica = ?, editado_por_nombre = ?
-                WHERE LOWER(TRIM(COALESCE(dni, ''))) = ?;
-                """,
-                (ficha_json, current_user["nombre"], dni_limpio),
-            )
+        if dni_norm:
+            todos = conn.execute("SELECT id, dni FROM turnos;").fetchall()
+            ids_mismo_dni = [
+                r["id"] for r in todos if _normalizar_dni(r.get("dni")) == dni_norm
+            ]
+            if ids_mismo_dni:
+                placeholders = ", ".join("?" for _ in ids_mismo_dni)
+                conn.execute(
+                    f"""
+                    UPDATE turnos
+                    SET ficha_clinica = ?, editado_por_nombre = ?
+                    WHERE id IN ({placeholders});
+                    """,
+                    (ficha_json, current_user["nombre"], *ids_mismo_dni),
+                )
+            else:
+                conn.execute(
+                    "UPDATE turnos SET ficha_clinica = ?, editado_por_nombre = ? WHERE id = ?;",
+                    (ficha_json, current_user["nombre"], turno_id),
+                )
         elif nombre_limpio:
             conn.execute(
                 """
