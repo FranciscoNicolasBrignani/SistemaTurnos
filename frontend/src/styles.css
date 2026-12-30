@@ -1210,3 +1210,60 @@ td.celda-acciones {
     width: 100%;
   }
 }
+
+
+.odontograma-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+.arcada-fila {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: nowrap;
+}
+
+.cuadrante-bloque {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diente-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.diente-num {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #334155;
+  line-height: 1;
+}
+
+.diente-svg {
+  width: 34px;
+  height: 34px;
+  cursor: pointer;
+}
+
+.diente-svg polygon,
+.diente-svg rect {
+  transition: opacity 0.12s ease;
+}
+
+.diente-svg polygon:hover,
+.diente-svg rect:hover {
+  opacity: 0.8;
+}
