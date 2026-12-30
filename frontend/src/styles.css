@@ -1204,3 +1204,74 @@ td.celda-acciones {
 .leyenda-ausente span {
   color: #475569;
 }
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    visibility: hidden;
+  }
+
+  .modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .modal-contenido.modal-ficha {
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    display: block !important;
+  }
+
+  .modal-contenido.modal-ficha * {
+    visibility: visible !important;
+  }
+
+  .modal-contenido.modal-ficha .no-print,
+  .modal-contenido.modal-ficha .modal-botones,
+  .modal-contenido.modal-ficha .no-print * {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  .odontograma-bloque,
+  .odontograma-grid {
+    overflow: visible !important;
+    border-color: #334155 !important;
+  }
+
+  .odontograma-fila,
+  .arcada-fila {
+    min-width: 0 !important;
+    gap: 10px !important;
+  }
+
+  .diente-svg {
+    width: 26px !important;
+    height: 26px !important;
+  }
+}
