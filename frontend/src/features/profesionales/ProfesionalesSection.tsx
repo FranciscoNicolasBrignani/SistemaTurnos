@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { profesionalesService } from '../../services/profesionalesService';
-import type { DisponibilidadPorFecha, Profesional, ProfesionalPayload } from '../../types';
+import type {
+  DisponibilidadPorFecha,
+  FranjaHoraria,
+  Profesional,
+  ProfesionalPayload,
+} from '../../types';
 import { formatearFecha, formatearFranjasDia, obtenerHoyISO } from '../../utils/fechaHora';
 
 interface ProfesionalesSectionProps {
@@ -9,6 +14,17 @@ interface ProfesionalesSectionProps {
   profesionales: Profesional[];
   onCerrarSesion: () => void;
   onActualizado: () => Promise<void>;
+}
+
+interface EditState {
+  id: number;
+  nombre: string;
+  especialidad: string;
+  telefono: string;
+  disponibilidad: DisponibilidadPorFecha;
+  fechaNueva: string;
+  desdeNueva: string;
+  hastaNueva: string;
 }
 
 const DIAS_SEMANA_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -34,7 +50,9 @@ const construirClaveMes = (anio: number, mesIdx: number): string =>
 const construirFechaISO = (anio: number, mesIdx: number, dia: number): string =>
   `${anio}-${String(mesIdx + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
 
-const obtenerMesInicial = (disponibilidad: DisponibilidadPorFecha): { anio: number; mesIdx: number } => {
+const obtenerMesInicial = (
+  disponibilidad: DisponibilidadPorFecha
+): { anio: number; mesIdx: number } => {
   const fechas = Object.keys(disponibilidad || {}).sort();
   const base = fechas[0] || obtenerHoyISO();
   const [anioStr, mesStr] = base.split('-');
@@ -45,6 +63,17 @@ const obtenerMesInicial = (disponibilidad: DisponibilidadPorFecha): { anio: numb
   }
   const hoy = new Date();
   return { anio: hoy.getFullYear(), mesIdx: hoy.getMonth() };
+};
+
+const clonarDisponibilidad = (
+  origen: DisponibilidadPorFecha | undefined
+): DisponibilidadPorFecha => {
+  const copia: DisponibilidadPorFecha = {};
+  if (!origen) return copia;
+  for (const [fecha, franjas] of Object.entries(origen)) {
+    copia[fecha] = (franjas || []).map((f) => ({ desde: f.desde, hasta: f.hasta }));
+  }
+  return copia;
 };
 
 export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
@@ -65,8 +94,13 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
 
   // Calendario desplegable por profesional
   const [calendarioAbiertoId, setCalendarioAbiertoId] = useState<number | null>(null);
-  const [mesPorProfesional, setMesPorProfesional] = useState<Record<number, { anio: number; mesIdx: number }>>({});
+  const [mesPorProfesional, setMesPorProfesional] = useState<
+    Record<number, { anio: number; mesIdx: number }>
+  >({});
   const [diaSeleccionado, setDiaSeleccionado] = useState<string | null>(null);
+
+  // Modal de edición
+  const [editando, setEditando] = useState<EditState | null>(null);
 
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +196,102 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
     }
   };
 
+  const abrirEdicion = (prof: Profesional) => {
+    setError(null);
+    setAviso(null);
+    setEditando({
+      id: prof.id,
+      nombre: prof.nombre,
+      especialidad: prof.especialidad || '',
+      telefono: prof.telefono || '',
+      disponibilidad: clonarDisponibilidad(prof.disponibilidad_por_fecha),
+      fechaNueva: hoy,
+      desdeNueva: '09:00',
+      hastaNueva: '13:00',
+    });
+  };
+
+  const agregarFranjaEdicion = () => {
+    if (!editando) return;
+    setError(null);
+    if (
+      !editando.fechaNueva ||
+      !editando.desdeNueva ||
+      !editando.hastaNueva ||
+      editando.hastaNueva <= editando.desdeNueva
+    ) {
+      setError('Revisá la fecha y el rango horario en edición (hasta debe ser mayor a desde).');
+      return;
+    }
+    const nuevaFranja: FranjaHoraria = {
+      desde: editando.desdeNueva,
+      hasta: editando.hastaNueva,
+    };
+    setEditando((prev) => {
+      if (!prev) return prev;
+      const actual = prev.disponibilidad[prev.fechaNueva] ?? [];
+      return {
+        ...prev,
+        disponibilidad: {
+          ...prev.disponibilidad,
+          [prev.fechaNueva]: [...actual, nuevaFranja],
+        },
+      };
+    });
+  };
+
+  const quitarFranjaEdicion = (fecha: string, idx: number) => {
+    setEditando((prev) => {
+      if (!prev) return prev;
+      const actual = prev.disponibilidad[fecha] ?? [];
+      const restantes = actual.filter((_, i) => i !== idx);
+      const nextDisp = { ...prev.disponibilidad };
+      if (restantes.length === 0) delete nextDisp[fecha];
+      else nextDisp[fecha] = restantes;
+      return { ...prev, disponibilidad: nextDisp };
+    });
+  };
+
+  const quitarFechaEdicion = (fecha: string) => {
+    setEditando((prev) => {
+      if (!prev) return prev;
+      const nextDisp = { ...prev.disponibilidad };
+      delete nextDisp[fecha];
+      return { ...prev, disponibilidad: nextDisp };
+    });
+  };
+
+  const handleGuardarEdicion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!esAdmin || !editando || guardando) return;
+    setError(null);
+    setAviso(null);
+
+    if (!editando.nombre.trim()) {
+      setError('El nombre del profesional es obligatorio.');
+      return;
+    }
+
+    setGuardando(true);
+    try {
+      const payload: ProfesionalPayload = {
+        nombre: editando.nombre.trim(),
+        especialidad: editando.especialidad.trim() || 'Odontología general',
+        telefono: editando.telefono.trim(),
+        disponibilidad_por_fecha: editando.disponibilidad,
+        dias_trabajo: Object.keys(editando.disponibilidad).sort(),
+      };
+      await profesionalesService.actualizar(editando.id, payload, token, onCerrarSesion);
+      await onActualizado();
+      setEditando(null);
+      setAviso('Profesional actualizado.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar el profesional.');
+    } finally {
+      setGuardando(false);
+    }
+  };
+
   const handleEliminar = async (id: number) => {
     if (!esAdmin || guardando) return;
     setError(null);
@@ -172,6 +302,7 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
         setCalendarioAbiertoId(null);
         setDiaSeleccionado(null);
       }
+      if (editando?.id === id) setEditando(null);
       await onActualizado();
       setAviso('Profesional eliminado.');
     } catch (err) {
@@ -219,7 +350,9 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
           </div>
 
           <div className="campo campo-observaciones">
-            <label>Disponibilidad por fecha (opcional; si no cargás, queda 09:00–19:00 hoy)</label>
+            <label>
+              Disponibilidad por fecha (opcional; si no cargás, queda 09:00–19:00 hoy)
+            </label>
             <div className="prof-acciones-form">
               <input
                 type="date"
@@ -261,8 +394,16 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
             )}
           </div>
 
-          {error && <div className="mensaje-error" role="alert">{error}</div>}
-          {aviso && <div className="mensaje-exito" role="status">{aviso}</div>}
+          {error && (
+            <div className="mensaje-error" role="alert">
+              {error}
+            </div>
+          )}
+          {aviso && (
+            <div className="mensaje-exito" role="status">
+              {aviso}
+            </div>
+          )}
 
           <button type="submit" className="btn_reservar" disabled={guardando}>
             {guardando ? 'Guardando...' : 'Crear profesional'}
@@ -308,7 +449,9 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
                 return (
                   <React.Fragment key={p.id}>
                     <tr>
-                      <td><strong>{p.nombre}</strong></td>
+                      <td>
+                        <strong>{p.nombre}</strong>
+                      </td>
                       <td>{p.especialidad || '-'}</td>
                       <td>{p.telefono || '-'}</td>
                       <td className="duracion-tag">
@@ -321,20 +464,32 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
                             aria-expanded={abierto}
                             onClick={() => toggleCalendario(p)}
                           >
-                            {abierto ? 'Ocultar calendario' : `Calendario (${fechas.length})`}
+                            {abierto
+                              ? 'Ocultar calendario'
+                              : `Calendario (${fechas.length})`}
                           </button>
                         )}
                       </td>
                       {esAdmin && (
                         <td className="celda-acciones">
-                          <button
-                            type="button"
-                            className="btn-sm btn-eliminar"
-                            disabled={guardando}
-                            onClick={() => void handleEliminar(p.id)}
-                          >
-                            Borrar
-                          </button>
+                          <div className="celda-acciones-inner">
+                            <button
+                              type="button"
+                              className="btn-sm btn-editar"
+                              disabled={guardando}
+                              onClick={() => abrirEdicion(p)}
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-sm btn-eliminar"
+                              disabled={guardando}
+                              onClick={() => void handleEliminar(p.id)}
+                            >
+                              Borrar
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -404,7 +559,9 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
                                   >
                                     <span className="cal-dia-num">{celda.dia}</span>
                                     <span className="cal-dia-horario">
-                                      {disponible ? formatearFranjasDia(franjas) : 'No disp.'}
+                                      {disponible
+                                        ? formatearFranjasDia(franjas)
+                                        : 'No disp.'}
                                     </span>
                                   </button>
                                 );
@@ -430,6 +587,135 @@ export const ProfesionalesSection: React.FC<ProfesionalesSectionProps> = ({
           </tbody>
         </table>
       </div>
+
+      {editando && (
+        <div className="modal-backdrop" onClick={() => !guardando && setEditando(null)}>
+          <form
+            className="modal-contenido"
+            onSubmit={(e) => void handleGuardarEdicion(e)}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3>Editar profesional</h3>
+
+            <div className="modal-campo">
+              <label htmlFor="editProfNombre">Nombre y apellido</label>
+              <input
+                id="editProfNombre"
+                value={editando.nombre}
+                onChange={(e) => setEditando({ ...editando, nombre: e.target.value })}
+                required
+              />
+            </div>
+
+            <div className="modal-campo">
+              <label htmlFor="editProfEsp">Especialidad</label>
+              <input
+                id="editProfEsp"
+                value={editando.especialidad}
+                onChange={(e) => setEditando({ ...editando, especialidad: e.target.value })}
+              />
+            </div>
+
+            <div className="modal-campo campo-observaciones">
+              <label htmlFor="editProfTel">Teléfono</label>
+              <input
+                id="editProfTel"
+                value={editando.telefono}
+                onChange={(e) => setEditando({ ...editando, telefono: e.target.value })}
+              />
+            </div>
+
+            <div className="modal-campo campo-observaciones">
+              <label>Agregar franja horaria por fecha</label>
+              <div className="prof-acciones-form">
+                <input
+                  type="date"
+                  value={editando.fechaNueva}
+                  onChange={(e) =>
+                    setEditando({ ...editando, fechaNueva: e.target.value })
+                  }
+                />
+                <input
+                  type="time"
+                  value={editando.desdeNueva}
+                  onChange={(e) =>
+                    setEditando({ ...editando, desdeNueva: e.target.value })
+                  }
+                />
+                <input
+                  type="time"
+                  value={editando.hastaNueva}
+                  onChange={(e) =>
+                    setEditando({ ...editando, hastaNueva: e.target.value })
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn-sm btn-secundario"
+                  onClick={agregarFranjaEdicion}
+                >
+                  Agregar
+                </button>
+              </div>
+            </div>
+
+            <div className="modal-campo campo-observaciones">
+              <label>Fechas y franjas configuradas</label>
+              {Object.keys(editando.disponibilidad).length === 0 ? (
+                <p className="texto-sin-franjas">Sin fechas cargadas.</p>
+              ) : (
+                <div className="lista-franjas-dia">
+                  {Object.keys(editando.disponibilidad)
+                    .sort()
+                    .map((fecha) => (
+                      <div key={fecha} className="fila-franja-item">
+                        <strong className="franja-etiqueta">{formatearFecha(fecha)}</strong>
+                        {(editando.disponibilidad[fecha] || []).map((franja, idx) => (
+                          <button
+                            key={`${fecha}-${idx}`}
+                            type="button"
+                            className="btn-sm btn-secundario"
+                            onClick={() => quitarFranjaEdicion(fecha, idx)}
+                            title="Quitar esta franja"
+                          >
+                            {franja.desde} a {franja.hasta} ×
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="btn-sm btn-eliminar"
+                          onClick={() => quitarFechaEdicion(fecha)}
+                        >
+                          Quitar día
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            {error && (
+              <div className="mensaje-error" role="alert">
+                {error}
+              </div>
+            )}
+
+            <div className="modal-botones">
+              <button
+                type="button"
+                className="btn-cancelar"
+                disabled={guardando}
+                onClick={() => setEditando(null)}
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn-guardar" disabled={guardando}>
+                {guardando ? 'Guardando...' : 'Guardar cambios'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   );
 };
