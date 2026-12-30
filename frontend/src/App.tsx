@@ -1864,8 +1864,7 @@ function App() {
       turnoEditando.fecha,
       turnoEditando.hora,
       dur,
-      profObj,
-      true
+      profObj
     );
     if (errorValidacion) {
       setMensajeError(errorValidacion);
@@ -4262,24 +4261,82 @@ function App() {
       {turnoFicha && (
         <div className="modal-backdrop">
           <div className="modal-contenido modal-ficha">
-            <h3>Ficha odontológica · {turnoFicha.nombre}</h3>
+            <div className="ficha-header">
+              <div>
+                <h3>Ficha odontológica · {turnoFicha.nombre}</h3>
+                <small className="ficha-subtitulo">
+                  DNI: {turnoFicha.dni || '-'} · Tel: {turnoFicha.telefono || '-'}
+                  {turnoFicha.tiene_obra_social && turnoFicha.obra_social
+                    ? ` · OS: ${turnoFicha.obra_social}${
+                        turnoFicha.plan ? ` (${turnoFicha.plan})` : ''
+                      }`
+                    : ''}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="btn-ver-calendario btn-sm no-print"
+                disabled={guardandoFicha}
+                onClick={() => window.print()}
+              >
+                Imprimir / Descargar PDF
+              </button>
+            </div>
+
+            <div className="ficha-leyenda" aria-label="Leyenda del odontograma">
+              <span className="ficha-leyenda-titulo">
+                Cómo usar (clic en cada cara para rotar):
+              </span>
+              <span className="leyenda-item">
+                <i className="swatch" style={{ backgroundColor: '#ffffff' }} />
+                Sin marcar
+              </span>
+              <span className="leyenda-item">
+                <i className="swatch" style={{ backgroundColor: '#e53935' }} />
+                Caries (rojo)
+              </span>
+              <span className="leyenda-item">
+                <i className="swatch" style={{ backgroundColor: '#1e88e5' }} />
+                Arreglado (azul)
+              </span>
+              <span className="leyenda-item">
+                <i className="swatch" style={{ backgroundColor: '#616161' }} />
+                Ausente / faltante (gris)
+              </span>
+            </div>
 
             <div className="odontograma-grid">
               <div className="arcada-fila">
-                {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
-                {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_SUP_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_SUP_IZQ.map(renderDiente)}
+                </div>
               </div>
               <div className="arcada-fila">
-                {DIENTES_NINOS_SUP_DER.map(renderDiente)}
-                {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_SUP_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_SUP_IZQ.map(renderDiente)}
+                </div>
               </div>
               <div className="arcada-fila">
-                {DIENTES_NINOS_INF_DER.map(renderDiente)}
-                {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_INF_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_NINOS_INF_IZQ.map(renderDiente)}
+                </div>
               </div>
               <div className="arcada-fila">
-                {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
-                {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_INF_DER.map(renderDiente)}
+                </div>
+                <div className="cuadrante-bloque">
+                  {DIENTES_ADULTOS_INF_IZQ.map(renderDiente)}
+                </div>
               </div>
             </div>
 
@@ -4344,7 +4401,7 @@ function App() {
               </div>
             )}
 
-            <div className="modal-botones">
+            <div className="modal-botones no-print">
               <button
                 type="button"
                 className="btn-cancelar"
