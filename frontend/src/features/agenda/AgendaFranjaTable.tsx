@@ -57,7 +57,7 @@ export const AgendaFranjaTable: React.FC<AgendaFranjaTableProps> = ({
       turno: t,
     }));
 
-    if (!soloOcupados) {
+       if (!soloOcupados) {
       for (const slot of baseSlots) {
         const slotMin = horaAMinutos(slot);
         const ocupado = turnosFranja.some((t) => {
@@ -66,12 +66,14 @@ export const AgendaFranjaTable: React.FC<AgendaFranjaTableProps> = ({
           return slotMin >= inicio && slotMin < fin;
         });
 
+        if (ocupado) continue;
+
         resultado.push({
           tipo: 'slot',
           key: `slot-${slot}`,
           ordenMin: slotMin,
           slot,
-          ocupadoReal: ocupado,
+          ocupadoReal: false,
         });
       }
     }
@@ -161,8 +163,13 @@ export const AgendaFranjaTable: React.FC<AgendaFranjaTableProps> = ({
                       <div>{turno.nombre}</div>
                       {turno.tiene_obra_social && turno.obra_social && (
                         <span className="turno-obra-social">
-                          {turno.obra_social}
-                          {turno.plan ? ` · ${turno.plan}` : ''}
+                          {[
+                            turno.obra_social.trim(),
+                            turno.plan?.trim(),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                            .replace(/\s+/g, ' ')}
                         </span>
                       )}
                     </td>
