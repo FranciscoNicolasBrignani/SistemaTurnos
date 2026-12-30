@@ -270,7 +270,9 @@ def init_db() -> None:
                 creado_por_nombre TEXT,
                 creado_en TEXT NOT NULL,
                 editado_por_nombre TEXT,
-                ficha_clinica TEXT
+                ficha_clinica TEXT,
+                recordatorio_no_pago_desde TEXT,
+                recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0
             );
             """
         )
@@ -288,6 +290,10 @@ def init_db() -> None:
                 ADD COLUMN IF NOT EXISTS direccion_obra_social TEXT;
                 ALTER TABLE turnos
                 ADD COLUMN IF NOT EXISTS ficha_clinica TEXT;
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS recordatorio_no_pago_desde TEXT;
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0;
                 """
             )
         else:
@@ -318,6 +324,12 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE turnos ADD COLUMN direccion_obra_social TEXT;")
             if "ficha_clinica" not in cols:
                 conn.execute("ALTER TABLE turnos ADD COLUMN ficha_clinica TEXT;")
+            if "recordatorio_no_pago_desde" not in cols:
+                conn.execute("ALTER TABLE turnos ADD COLUMN recordatorio_no_pago_desde TEXT;")
+            if "recordatorio_no_pago_descartado" not in cols:
+                conn.execute(
+                    "ALTER TABLE turnos ADD COLUMN recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0;"
+                )
 
         admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
@@ -467,6 +479,8 @@ class TurnoIn(BaseModel):
     ficha_clinica: Optional[Dict[str, Any]] = None
     creado_por_id: Optional[int] = None
     creado_por_nombre: Optional[str] = None
+    recordatorio_no_pago_desde: Optional[str] = None
+    recordatorio_no_pago_descartado: Optional[bool] = None
 
 
 class TurnoUpdate(TurnoIn):
@@ -570,6 +584,8 @@ def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
         "direccion_obra_social": row.get("direccion_obra_social"),
         "ficha_clinica": ficha_dict,
         "creado_en": row["creado_en"],
+        "recordatorio_no_pago_desde": row.get("recordatorio_no_pago_desde"),
+        "recordatorio_no_pago_descartado": bool(row.get("recordatorio_no_pago_descartado")),
     }
     if es_admin:
         item["creado_por_id"] = row["creado_por_id"]
@@ -917,6 +933,9 @@ async def crear_turno(
     dni_norm = _normalizar_dni(payload.dni)
     nombre_limpio = payload.nombre.strip().lower()
 
+    recordatorio_desde = ahora_iso if payload.estado == "Falta pagar" else None
+    recordatorio_descartado = 0
+
     with get_conn() as conn:
         if ficha_json is None:
             prev_ficha = None
@@ -953,9 +972,10 @@ async def crear_turno(
                 prestacion, valor, pago_profesional, medio_pago, estado, aviso,
                 observaciones, dni, fecha_nacimiento, edad,
                 tiene_obra_social, obra_social, plan, nro_afiliado, direccion_obra_social,
-                creado_por_id, creado_por_nombre, creado_en, editado_por_nombre, ficha_clinica
+                creado_por_id, creado_por_nombre, creado_en, editado_por_nombre, ficha_clinica,
+                recordatorio_no_pago_desde, recordatorio_no_pago_descartado
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?);
             """,
             (
                 payload.nombre.strip(),
@@ -983,6 +1003,8 @@ async def crear_turno(
                 creado_por_nombre,
                 ahora_iso,
                 ficha_json,
+                recordatorio_desde,
+                recordatorio_descartado,
             ),
         )
         conn.commit()
@@ -1005,6 +1027,8 @@ async def actualizar_turno(
         raise HTTPException(status_code=400, detail="Estado de turno inválido.")
     if payload.aviso not in AVISOS_VALIDOS:
         raise HTTPException(status_code=400, detail="Tipo de aviso inválido.")
+
+    ahora_iso = datetime.now(timezone.utc).isoformat()
 
     with get_conn() as conn:
         existente = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
@@ -1030,6 +1054,16 @@ async def actualizar_turno(
             else existente.get("ficha_clinica")
         )
 
+        if payload.estado == "Pago":
+            recordatorio_desde = None
+            recordatorio_descartado = 0
+        elif payload.estado == "Falta pagar":
+            recordatorio_desde = existente.get("recordatorio_no_pago_desde") or ahora_iso
+            recordatorio_descartado = int(existente.get("recordatorio_no_pago_descartado") or 0)
+        else:
+            recordatorio_desde = existente.get("recordatorio_no_pago_desde")
+            recordatorio_descartado = int(existente.get("recordatorio_no_pago_descartado") or 0)
+
         conn.execute(
             """
             UPDATE turnos
@@ -1040,7 +1074,8 @@ async def actualizar_turno(
                 tiene_obra_social = ?, obra_social = ?, plan = ?, nro_afiliado = ?,
                 direccion_obra_social = ?,
                 creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?,
-                ficha_clinica = ?
+                ficha_clinica = ?,
+                recordatorio_no_pago_desde = ?, recordatorio_no_pago_descartado = ?
             WHERE id = ?;
             """,
             (
@@ -1069,8 +1104,37 @@ async def actualizar_turno(
                 creado_por_nombre,
                 current_user["nombre"],
                 ficha_json,
+                recordatorio_desde,
+                recordatorio_descartado,
                 turno_id,
             ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
+
+    await ws_manager.broadcast({"evento": "turnos_actualizados"})
+    es_admin = current_user.get("rol") == "admin"
+    return row_to_turno(row, es_admin=es_admin)
+
+
+@app.post("/turnos/{turno_id}/recordatorio/descartar")
+async def descartar_recordatorio_turno(
+    turno_id: int,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+) -> Dict[str, Any]:
+    with get_conn() as conn:
+        existente = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()
+        if not existente:
+            raise HTTPException(status_code=404, detail="Turno no encontrado.")
+
+        conn.execute(
+            """
+            UPDATE turnos
+            SET recordatorio_no_pago_descartado = 1,
+                editado_por_nombre = ?
+            WHERE id = ?;
+            """,
+            (current_user["nombre"], turno_id),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM turnos WHERE id = ?;", (turno_id,)).fetchone()

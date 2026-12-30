@@ -182,6 +182,8 @@ interface Turno {
   creado_por_nombre?: string | null;
   creado_en?: string | null;
   editado_por_nombre?: string | null;
+  recordatorio_no_pago_desde?: string | number | null;
+  recordatorio_no_pago_descartado?: boolean;
 }
 
 interface Profesional {
@@ -213,6 +215,15 @@ type FilaFranja =
     slot: string;
     ocupadoReal: boolean;
   };
+
+const parsearTimestampMs = (valor?: string | number | null): number | null => {
+  if (typeof valor === 'number' && Number.isFinite(valor)) return valor;
+  if (typeof valor === 'string' && valor.trim()) {
+    const ms = Date.parse(valor);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  return null;
+};
 
 const normalizarDni = (dni?: string): string =>
   (dni || '').replace(/\D+/g, '').trim();
@@ -527,6 +538,7 @@ function App() {
   const [mensajeAccion, setMensajeAccion] = useState<string>('');
   const [idsOcupados, setIdsOcupados] = useState<Set<string>>(new Set());
 
+  // Caché/respaldo local de recordatorios (fuente principal: backend en `turnos`)
   const [registrosRecordatorio, setRegistrosRecordatorio] = useState<
     Record<string, RegistroRecordatorio>
   >(() => leerRecordatoriosStorage());
@@ -602,7 +614,7 @@ function App() {
   const [turnoEditando, setTurnoEditando] = useState<Turno | null>(null);
   const [turnoViendoDetalle, setTurnoViendoDetalle] = useState<Turno | null>(null);
 
-  // Modal Ficha Odontológica (Dental Axis)
+  // Modal Ficha Odontológica
   const [turnoFicha, setTurnoFicha] = useState<Turno | null>(null);
   const [fichaDraft, setFichaDraft] = useState<FichaClinica>({
     odontograma: {},
@@ -1047,7 +1059,18 @@ function App() {
     });
   };
 
-  const descartarRecordatorioTurno = (turnoId: number) => {
+  const descartarRecordatorioTurno = async (turnoId: number) => {
+    const clave = `descartar-recordatorio-${turnoId}`;
+    if (idsOcupados.has(clave)) return;
+
+    // Actualización optimista local para respuesta inmediata
+    setTurnos((prev) =>
+      prev.map((t) =>
+        t.id === turnoId
+          ? { ...t, recordatorio_no_pago_descartado: true }
+          : t
+      )
+    );
     setRegistrosRecordatorio((prev) => {
       const actual = prev[String(turnoId)];
       if (!actual) return prev;
@@ -1059,14 +1082,47 @@ function App() {
         },
       };
     });
+
+    marcarOcupado(clave, 'Descartando recordatorio...');
+    try {
+      const response = await fetch(
+        `${API_BASE}/turnos/${turnoId}/recordatorio/descartar`,
+        {
+          method: 'POST',
+          headers: { ...authHeaders },
+        }
+      );
+      if (response.ok) {
+        await obtenerTurnos();
+      } else {
+        const errData = await response.json().catch(() => null);
+        setMensajeError(
+          formatearErrorApi(
+            errData?.detail,
+            'No se pudo sincronizar el descarte del recordatorio.'
+          )
+        );
+      }
+    } catch (error) {
+      console.error('Error al descartar recordatorio en servidor:', error);
+    } finally {
+      liberarOcupado(clave);
+    }
   };
 
   const recordatoriosPendientes2Horas = useMemo(() => {
     return turnos.filter((t) => {
       if (t.estado !== 'Falta pagar') return false;
-      const reg = registrosRecordatorio[String(t.id)];
-      if (!reg || reg.descartado) return false;
-      return ahoraTickMs - reg.registradoEnMs >= DOS_HORAS_MS;
+      if (t.recordatorio_no_pago_descartado) return false;
+
+      const regLocal = registrosRecordatorio[String(t.id)];
+      if (regLocal?.descartado) return false;
+
+      const desdeBackendMs = parsearTimestampMs(t.recordatorio_no_pago_desde);
+      const inicioMs = desdeBackendMs ?? regLocal?.registradoEnMs ?? null;
+      if (!inicioMs) return false;
+
+      return ahoraTickMs - inicioMs >= DOS_HORAS_MS;
     });
   }, [turnos, registrosRecordatorio, ahoraTickMs]);
 
@@ -1106,6 +1162,8 @@ function App() {
         ? turno.direccion_obra_social?.trim() || null
         : null,
       observaciones: turno.observaciones || '',
+      recordatorio_no_pago_desde: null,
+      recordatorio_no_pago_descartado: false,
     };
 
     try {
@@ -1117,7 +1175,7 @@ function App() {
       if (response.ok) {
         eliminarRecordatorioTurno(turno.id);
         setMensajeExito(`Turno de ${turno.nombre} marcado como Pago.`);
-        obtenerTurnos();
+        await obtenerTurnos();
       } else {
         const errData = await response.json().catch(() => null);
         setMensajeError(
@@ -1829,7 +1887,7 @@ function App() {
       if (response.ok) {
         eliminarRecordatorioTurno(id);
         setMensajeExito('Turno eliminado correctamente.');
-        obtenerTurnos();
+        await obtenerTurnos();
       } else {
         const errData = await response.json().catch(() => null);
         setMensajeError(
@@ -1924,7 +1982,7 @@ function App() {
         setTurnoEditando(null);
         setMensajeError(null);
         setMensajeExito('Turno actualizado correctamente.');
-        obtenerTurnos();
+        await obtenerTurnos();
       } else {
         const errData = await response.json().catch(() => null);
         setMensajeError(
@@ -2589,6 +2647,9 @@ function App() {
           <div className="recordatorio-whatsapp-lista">
             {recordatoriosPendientes2Horas.map((turno) => {
               const pagandoTurno = idsOcupados.has(`pagar-turno-${turno.id}`);
+              const descartandoTurno = idsOcupados.has(
+                `descartar-recordatorio-${turno.id}`
+              );
               return (
                 <div key={turno.id} className="recordatorio-whatsapp-item">
                   <div className="recordatorio-whatsapp-info">
@@ -2610,7 +2671,7 @@ function App() {
                     <button
                       type="button"
                       className="btn-editar btn-sm"
-                      disabled={pagandoTurno}
+                      disabled={pagandoTurno || descartandoTurno}
                       onClick={() => marcarTurnoComoPagadoRapido(turno)}
                     >
                       {pagandoTurno ? 'Guardando...' : 'Marcar Pago'}
@@ -2618,10 +2679,10 @@ function App() {
                     <button
                       type="button"
                       className="btn-cancelar btn-sm"
-                      disabled={pagandoTurno}
+                      disabled={pagandoTurno || descartandoTurno}
                       onClick={() => descartarRecordatorioTurno(turno.id)}
                     >
-                      Descartar
+                      {descartandoTurno ? 'Descartando...' : 'Descartar'}
                     </button>
                   </div>
                 </div>
