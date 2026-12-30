@@ -483,41 +483,12 @@ td.celda-acciones {
   border-color: #7dd3fc;
 }
 
-.estado-pago {
-  background-color: #dcfce7;
-  color: #15803d;
-  border-color: #86efac;
-}
-
-.estado-falta-pagar {
-  background-color: #fee2e2;
-  color: #b91c1c;
-  border-color: #fca5a5;
-}
-
-.estado-completar-pago {
-  background-color: #fef3c7;
-  color: #b45309;
-  border-color: #fcd34d;
-}
-
-.estado-reprogramar {
-  background-color: #ede9fe;
-  color: #6d28d9;
-  border-color: #c4b5fd;
-}
-
-.estado-turno-libre {
-  background-color: #e0f2fe;
-  color: #0369a1;
-  border-color: #7dd3fc;
-}
-
-.estado-prevencion {
-  background-color: #ccfbf1;
-  color: #0f766e;
-  border-color: #5eead4;
-}
+.estado-pago { background-color: #dcfce7; color: #15803d; border-color: #86efac; }
+.estado-falta-pagar { background-color: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+.estado-completar-pago { background-color: #fef3c7; color: #b45309; border-color: #fcd34d; }
+.estado-reprogramar { background-color: #ede9fe; color: #6d28d9; border-color: #c4b5fd; }
+.estado-turno-libre { background-color: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
+.estado-prevencion { background-color: #ccfbf1; color: #0f766e; border-color: #5eead4; }
 
 .pago-efectivo { background-color: #d1fae5; color: #065f46; border-color: #6ee7b7; }
 .pago-debito { background-color: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
@@ -572,17 +543,24 @@ td.celda-acciones {
 .select-aviso-prox-turno,
 .select-aviso-reagendado { background-color: #faf5ff; border-color: #d8b4fe; }
 
-/* Modal */
-.modal-overlay {
+/* Modal base */
+.modal-overlay,
+.modal-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(2px);
+  z-index: 1000;
   display: flex;
   justify-content: center;
   align-items: center;
   padding: 1rem;
-  z-index: 1000;
+  background-color: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(3px);
+  animation: modalFadeIn 0.16s ease-out;
+}
+
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .modal-content {
@@ -601,24 +579,85 @@ td.celda-acciones {
   font-size: 1.25rem;
 }
 
+.modal-contenido {
+  position: relative;
+  width: min(680px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 28px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  align-content: start;
+}
+
+.modal-contenido.modal-ficha {
+  width: min(980px, 96vw);
+  grid-template-columns: 1fr;
+  background: #ffffff;
+}
+
+.modal-contenido > h3 {
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
 .modal-campo {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
-  margin-bottom: 0.9rem;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+  min-width: 0;
 }
 
 .modal-campo label {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+}
+
+.modal-campo input,
+.modal-campo select,
+.modal-campo textarea {
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.94rem;
+  color: #0f172a;
+  background-color: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-family: inherit;
+}
+
+.modal-campo input:focus,
+.modal-campo select:focus,
+.modal-campo textarea:focus {
+  outline: none;
+  background-color: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(34, 159, 142, 0.18);
 }
 
 .modal-botones {
+  grid-column: 1 / -1;
   display: flex;
   justify-content: flex-end;
-  gap: 0.6rem;
-  margin-top: 1.25rem;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e2e8f0;
 }
 
 .btn-guardar {
@@ -667,8 +706,11 @@ td.celda-acciones {
   font-weight: 500;
 }
 
-.modal-content .mensaje-error {
-  margin-top: 0.75rem;
+.modal-content .mensaje-error,
+.modal-contenido > .mensaje-error,
+.modal-contenido > .mensaje-exito {
+  grid-column: 1 / -1;
+  margin-top: 0.5rem;
 }
 
 .celda-sin-asignar {
@@ -676,6 +718,7 @@ td.celda-acciones {
   font-style: italic;
 }
 
+/* Profesionales y calendario */
 .seccion-profesionales {
   margin: 1.5rem 0;
   padding: 1rem;
@@ -736,7 +779,6 @@ td.celda-acciones {
   color: #0f172a;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .calendario-celda.dia-btn:hover {
@@ -769,19 +811,15 @@ td.celda-acciones {
 .btn-secundario {
   background: #e2e8f0;
   color: #1e293b;
-  border: none;
   border-radius: 6px;
   padding: 0.35rem 0.65rem;
-  cursor: pointer;
 }
 
 .btn-ver-calendario {
   background: #0f766e;
   color: #ffffff;
-  border: none;
   border-radius: 6px;
   padding: 0.35rem 0.65rem;
-  cursor: pointer;
 }
 
 .btn-ver-calendario:hover {
@@ -947,11 +985,6 @@ td.celda-acciones {
   border: 1px solid #e2e8f0;
 }
 
-.modal-content .grupo-obra-social {
-  margin-top: 0.35rem;
-  margin-bottom: 0.5rem;
-}
-
 .turno-obra-social {
   display: inline-block;
   margin-top: 0.35rem;
@@ -964,238 +997,111 @@ td.celda-acciones {
   border: 1px solid #bfdbfe;
 }
 
+/* Ficha odontológica unificada (compatibilidad con ambas nomenclaturas) */
 .ficha-modal {
-  max-width: 780px;
-  width: 95%;
+  max-width: 980px;
+  width: 96vw;
 }
 
 .ficha-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid #ddd;
-  padding-bottom: 8px;
-  margin-bottom: 12px;
+  border-bottom: 1px solid #cbd5e1;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
 }
 
 .ficha-datos-paciente {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
 }
 
 .ficha-leyenda {
   font-size: 0.85rem;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 
-.odontograma-bloque {
+.odontograma-bloque,
+.odontograma-grid {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
+  padding: 16px;
   margin-bottom: 16px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
   overflow-x: auto;
 }
 
-.odontograma-fila {
+.odontograma-fila,
+.arcada-fila {
   display: flex;
+  align-items: center;
   justify-content: center;
-  gap: 18px;
+  gap: 20px;
+  flex-wrap: nowrap;
+  min-width: max-content;
 }
 
-.cuadrante {
+.cuadrante,
+.cuadrante-bloque {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
 }
 
 .diente-item {
-  display: flex;
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
+  gap: 4px;
   font-size: 0.72rem;
+  flex: 0 0 auto;
+}
+
+.diente-num {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #334155;
+  line-height: 1;
 }
 
 .diente-svg {
   width: 34px;
   height: 34px;
   cursor: pointer;
+  flex: 0 0 auto;
 }
 
-@media (max-width: 560px) {
+.diente-svg polygon,
+.diente-svg rect {
+  transition: opacity 0.12s ease;
+}
+
+.diente-svg polygon:hover,
+.diente-svg rect:hover {
+  opacity: 0.82;
+}
+
+@media (max-width: 640px) {
   .formulario {
     grid-template-columns: 1fr;
   }
-}
 
-/*modal edit*/
-
-/* Ventana modal profesional */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(15, 23, 42, 0.58);
-  backdrop-filter: blur(4px);
-  animation: modalFadeIn 0.16s ease-out;
-}
-
-@keyframes modalFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.modal-contenido {
-  position: relative;
-  width: min(680px, 100%);
-  max-height: 90vh;
-  overflow-y: auto;
-  background: #ffffff;
-  color: #0f172a;
-  border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 24px 28px;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 18px;
-  align-content: start;
-}
-
-.modal-contenido.modal-ficha {
-  width: min(920px, 100%);
-  grid-template-columns: 1fr;
-}
-
-/* Título / cabecera del modal */
-.modal-contenido > h3 {
-  grid-column: 1 / -1;
-  margin: 0 0 4px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
-  font-size: 1.25rem;
-  font-weight: 700;
-  color: #0f172a;
-  letter-spacing: -0.01em;
-}
-
-/* Campos en 2 columnas */
-.modal-campo {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.modal-campo label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #475569;
-}
-
-.modal-campo input,
-.modal-campo select,
-.modal-campo textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 10px 12px;
-  font-size: 0.94rem;
-  line-height: 1.35;
-  color: #0f172a;
-  background-color: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 10px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
-}
-
-.modal-campo input:hover,
-.modal-campo select:hover,
-.modal-campo textarea:hover {
-  border-color: #94a3b8;
-  background-color: #ffffff;
-}
-
-.modal-campo input:focus,
-.modal-campo select:focus,
-.modal-campo textarea:focus {
-  outline: none;
-  background-color: #ffffff;
-  border-color: #0f766e;
-  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.15);
-}
-
-.modal-campo input[readonly] {
-  background-color: #f1f5f9;
-  color: #475569;
-  cursor: default;
-}
-
-/* Mensajes ocupando todo el ancho */
-.modal-contenido > .mensaje-error,
-.modal-contenido > .mensaje-exito {
-  grid-column: 1 / -1;
-  margin: 2px 0 0;
-  border-radius: 10px;
-  padding: 10px 14px;
-  font-size: 0.9rem;
-}
-
-/* Footer de botones alineado a la derecha */
-.modal-botones {
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 8px;
-  padding-top: 16px;
-  border-top: 1px solid #e2e8f0;
-}
-
-.modal-botones button {
-  padding: 10px 18px;
-  border-radius: 10px;
-  font-weight: 600;
-  font-size: 0.92rem;
-  cursor: pointer;
-  transition: transform 0.1s ease, filter 0.15s ease, background-color 0.15s ease;
-}
-
-.modal-botones button:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.modal-botones .btn-guardar {
-  background: #0f766e;
-  color: #ffffff;
-  border: none;
-}
-
-.modal-botones .btn-guardar:hover:not(:disabled) {
-  background: #115e59;
-}
-
-.modal-botones .btn-cancelar {
-  background: #ffffff;
-  color: #334155;
-  border: 1px solid #cbd5e1;
-}
-
-.modal-botones .btn-cancelar:hover:not(:disabled) {
-  background: #f8fafc;
-}
-
-/* Responsive en pantallas chicas */
-@media (max-width: 640px) {
   .modal-contenido {
     grid-template-columns: 1fr;
     padding: 18px;
@@ -1211,59 +1117,29 @@ td.celda-acciones {
   }
 }
 
+@media print {
+  body {
+    background: #ffffff;
+    padding: 0;
+  }
 
-.odontograma-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 16px;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  overflow-x: auto;
-}
+  .app-container,
+  .modal-overlay,
+  .modal-backdrop {
+    position: static;
+    background: #ffffff;
+    padding: 0;
+  }
 
-.arcada-fila {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  flex-wrap: nowrap;
-}
+  .modal-botones,
+  button {
+    display: none !important;
+  }
 
-.cuadrante-bloque {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.diente-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  flex: 0 0 auto;
-}
-
-.diente-num {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #334155;
-  line-height: 1;
-}
-
-.diente-svg {
-  width: 34px;
-  height: 34px;
-  cursor: pointer;
-}
-
-.diente-svg polygon,
-.diente-svg rect {
-  transition: opacity 0.12s ease;
-}
-
-.diente-svg polygon:hover,
-.diente-svg rect:hover {
-  opacity: 0.8;
+  .modal-contenido.modal-ficha {
+    box-shadow: none;
+    border: none;
+    max-height: none;
+    width: 100%;
+  }
 }
