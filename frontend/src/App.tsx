@@ -4285,7 +4285,7 @@ function App() {
               </span>
               <span className="leyenda-item leyenda-caries">
                 <i className="swatch" />
-                <span>Caries (rojo) </span>
+                <span>Caries (Rojo) </span>
               </span>
               <span className="leyenda-item leyenda-arreglado">
                 <i className="swatch" />
@@ -4293,7 +4293,7 @@ function App() {
               </span>
               <span className="leyenda-item leyenda-ausente">
                 <i className="swatch" />
-                <span>Ausente / faltante (gris) </span>
+                <span>Ausente / faltante (Gris) </span>
               </span>
             </div>
 
