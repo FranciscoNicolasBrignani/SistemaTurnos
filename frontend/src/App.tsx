@@ -11,6 +11,7 @@ import {
 import { AgendaFiltros, type FiltrosAgendaState } from './features/agenda/AgendaFiltros';
 import { AgendaFranjaTable } from './features/agenda/AgendaFranjaTable';
 import { TurnoForm } from './features/agenda/TurnoForm';
+import { AdminInformesSection } from './features/admin/AdminInformesSection';
 import { AdminUsuariosSection } from './features/auth/AdminUsuariosSection';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { FichaOdontologicaModal } from './features/odontologia/FichaOdontologicaModal';
@@ -595,8 +596,8 @@ export function App() {
     : '';
   const fichaInicialModal = turnoFicha
     ? (claveFichaActual && fichasPorPaciente.get(claveFichaActual)) ||
-      turnoFicha.ficha_clinica ||
-      null
+    turnoFicha.ficha_clinica ||
+    null
     : null;
 
   return (
@@ -725,7 +726,16 @@ export function App() {
         onCerrarSesion={cerrarSesion}
         onActualizado={() => sincronizarProfesionales(sesion.token)}
       />
-
+      {esAdmin && (
+        <>
+          <AdminInformesSection turnos={turnos} profesionales={profesionales} />
+          <AdminUsuariosSection
+            token={sesion.token}
+            currentUserId={sesion.id}
+            onCerrarSesion={cerrarSesion}
+          />
+        </>
+      )}
       {esAdmin && (
         <AdminUsuariosSection
           token={sesion.token}
