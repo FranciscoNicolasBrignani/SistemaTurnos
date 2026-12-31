@@ -5,7 +5,7 @@ import os
 import re
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -83,6 +83,43 @@ def _adaptar_sql(sql: str) -> str:
 
 def _normalizar_dni(dni: Optional[str]) -> str:
     return re.sub(r"\D+", "", dni or "").strip()
+
+
+def _parsear_iso_dt(valor: Optional[str]) -> Optional[datetime]:
+    if not valor:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(valor).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _clasificar_aviso_backend(aviso: Optional[str]) -> str:
+    limpio = (aviso or "").strip().lower()
+    if limpio in {"confirmado", "confirmo"}:
+        return "confirmado"
+    if limpio in {"por confirmar", "no responde", "falto", "reagendar", "reagendado"}:
+        return "no_confirmado"
+    return "otro"
+
+
+def _es_no_show_o_cancelado_backend(estado: Optional[str], aviso: Optional[str]) -> bool:
+    est = (estado or "").strip().lower()
+    av = (aviso or "").strip().lower()
+    return (
+        est == "reprogramar"
+        or "ausent" in est
+        or "cancel" in est
+        or av in {"falto", "no responde", "reagendar", "reagendado"}
+    )
+
+
+def _es_asistencia_efectiva_backend(estado: Optional[str]) -> bool:
+    est = (estado or "").strip().lower()
+    return est in {"pago", "completar pago", "prevencion", "prevención"}
 
 
 def calcular_edad_desde_fecha_nac(fecha_nac: Optional[str]) -> Optional[int]:
@@ -272,7 +309,9 @@ def init_db() -> None:
                 editado_por_nombre TEXT,
                 ficha_clinica TEXT,
                 recordatorio_no_pago_desde TEXT,
-                recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0
+                recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0,
+                aviso_actualizado_en TEXT,
+                cancelado_en TEXT
             );
             """
         )
@@ -294,6 +333,10 @@ def init_db() -> None:
                 ADD COLUMN IF NOT EXISTS recordatorio_no_pago_desde TEXT;
                 ALTER TABLE turnos
                 ADD COLUMN IF NOT EXISTS recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS aviso_actualizado_en TEXT;
+                ALTER TABLE turnos
+                ADD COLUMN IF NOT EXISTS cancelado_en TEXT;
                 """
             )
         else:
@@ -304,32 +347,22 @@ def init_db() -> None:
                 )
 
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(turnos);").fetchall()}
-            if "creado_por_id" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;")
-            if "creado_por_nombre" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN creado_por_nombre TEXT;")
-            if "creado_en" not in cols:
-                conn.execute(
-                    "ALTER TABLE turnos ADD COLUMN creado_en TEXT NOT NULL DEFAULT '';"
-                )
-            if "editado_por_nombre" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;")
-            if "fecha_nacimiento" not in cols:
-                conn.execute(
-                    "ALTER TABLE turnos ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT '';"
-                )
-            if "edad" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN edad INTEGER;")
-            if "direccion_obra_social" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN direccion_obra_social TEXT;")
-            if "ficha_clinica" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN ficha_clinica TEXT;")
-            if "recordatorio_no_pago_desde" not in cols:
-                conn.execute("ALTER TABLE turnos ADD COLUMN recordatorio_no_pago_desde TEXT;")
-            if "recordatorio_no_pago_descartado" not in cols:
-                conn.execute(
-                    "ALTER TABLE turnos ADD COLUMN recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0;"
-                )
+            for col_sql in [
+                ("creado_por_id", "ALTER TABLE turnos ADD COLUMN creado_por_id INTEGER;"),
+                ("creado_por_nombre", "ALTER TABLE turnos ADD COLUMN creado_por_nombre TEXT;"),
+                ("creado_en", "ALTER TABLE turnos ADD COLUMN creado_en TEXT NOT NULL DEFAULT '';"),
+                ("editado_por_nombre", "ALTER TABLE turnos ADD COLUMN editado_por_nombre TEXT;"),
+                ("fecha_nacimiento", "ALTER TABLE turnos ADD COLUMN fecha_nacimiento TEXT NOT NULL DEFAULT '';"),
+                ("edad", "ALTER TABLE turnos ADD COLUMN edad INTEGER;"),
+                ("direccion_obra_social", "ALTER TABLE turnos ADD COLUMN direccion_obra_social TEXT;"),
+                ("ficha_clinica", "ALTER TABLE turnos ADD COLUMN ficha_clinica TEXT;"),
+                ("recordatorio_no_pago_desde", "ALTER TABLE turnos ADD COLUMN recordatorio_no_pago_desde TEXT;"),
+                ("recordatorio_no_pago_descartado", "ALTER TABLE turnos ADD COLUMN recordatorio_no_pago_descartado INTEGER NOT NULL DEFAULT 0;"),
+                ("aviso_actualizado_en", "ALTER TABLE turnos ADD COLUMN aviso_actualizado_en TEXT;"),
+                ("cancelado_en", "ALTER TABLE turnos ADD COLUMN cancelado_en TEXT;"),
+            ]:
+                if col_sql[0] not in cols:
+                    conn.execute(col_sql[1])
 
         admin_existe = conn.execute(
             "SELECT id FROM usuarios WHERE rol = 'admin' LIMIT 1;"
@@ -523,7 +556,7 @@ def require_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> D
     if current_user.get("rol") != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo el administrador puede gestionar usuarios.",
+            detail="Solo el administrador puede acceder a esta función.",
         )
     return current_user
 
@@ -586,6 +619,8 @@ def row_to_turno(row: Dict[str, Any], es_admin: bool) -> Dict[str, Any]:
         "creado_en": row["creado_en"],
         "recordatorio_no_pago_desde": row.get("recordatorio_no_pago_desde"),
         "recordatorio_no_pago_descartado": bool(row.get("recordatorio_no_pago_descartado")),
+        "aviso_actualizado_en": row.get("aviso_actualizado_en"),
+        "cancelado_en": row.get("cancelado_en"),
     }
     if es_admin:
         item["creado_por_id"] = row["creado_por_id"]
@@ -800,6 +835,205 @@ def eliminar_usuario(
     return {"status": "ok"}
 
 
+# --- Rutas Admin: Informes Ejecutivos ---
+@app.get("/admin/informes")
+def obtener_informes_admin(
+    fecha_ref: Optional[str] = None,
+    profesional: Optional[str] = None,
+    _: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    hoy_str = (fecha_ref or datetime.now(timezone.utc).date().isoformat()).strip()
+    try:
+        hoy_dt = date.fromisoformat(hoy_str)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="fecha_ref inválida (AAAA-MM-DD).")
+
+    mes_prefix = hoy_str[:7]
+    offset_lunes = hoy_dt.weekday()
+    sem_desde_str = (hoy_dt - timedelta(days=offset_lunes)).isoformat()
+    mes_desde_str = f"{mes_prefix}-01"
+    prof_filtro = (profesional or "").strip().lower()
+
+    with get_conn() as conn:
+        todos_rows = conn.execute("SELECT * FROM turnos ORDER BY fecha ASC, hora ASC, id ASC;").fetchall()
+
+    todos = [dict(r) for r in todos_rows]
+    base = [
+        t
+        for t in todos
+        if not prof_filtro or (t.get("profesional") or "").strip().lower() == prof_filtro
+    ]
+    en_mes = [t for t in base if mes_desde_str <= (t.get("fecha") or "") <= hoy_str]
+    universo = en_mes if en_mes else base
+
+    pacientes_sem = set()
+    pacientes_mes = set()
+    fact_sem = 0.0
+    fact_mes = 0.0
+    practicas_count: Dict[str, int] = {}
+    prof_sem: Dict[str, int] = {}
+    prof_mes: Dict[str, int] = {}
+    recep_sem: Dict[str, int] = {}
+    recep_mes: Dict[str, int] = {}
+
+    for t in en_mes:
+        dni = _normalizar_dni(t.get("dni"))
+        nombre_key = (t.get("nombre") or "").strip().lower()
+        clave_pac = dni or nombre_key
+        valor = float(t.get("valor") or 0)
+        es_sem = (t.get("fecha") or "") >= sem_desde_str
+        cancelado = _es_no_show_o_cancelado_backend(t.get("estado"), t.get("aviso"))
+
+        if not cancelado:
+            if clave_pac:
+                pacientes_mes.add(clave_pac)
+            fact_mes += valor
+            p_nom = (t.get("profesional") or "Sin profesional").strip()
+            prof_mes[p_nom] = prof_mes.get(p_nom, 0) + 1
+            if es_sem:
+                if clave_pac:
+                    pacientes_sem.add(clave_pac)
+                fact_sem += valor
+                prof_sem[p_nom] = prof_sem.get(p_nom, 0) + 1
+
+        prest = (t.get("prestacion") or "Sin especificar").strip()
+        practicas_count[prest] = practicas_count.get(prest, 0) + 1
+
+        recep = (t.get("creado_por_nombre") or "Sin asignar").strip()
+        recep_mes[recep] = recep_mes.get(recep, 0) + 1
+        if es_sem:
+            recep_sem[recep] = recep_sem.get(recep, 0) + 1
+
+    def top_item(d: Dict[str, int]) -> Dict[str, Any]:
+        if not d:
+            return {"nombre": "-", "cantidad": 0}
+        k, v = max(d.items(), key=lambda item: item[1])
+        return {"nombre": k, "cantidad": v}
+
+    por_prof_aus: Dict[str, Dict[str, int]] = {}
+    por_franja_aus: Dict[str, Dict[str, int]] = {
+        "Mañana": {"total": 0, "aus": 0},
+        "Tarde": {"total": 0, "aus": 0},
+    }
+    total_cancelados = 0
+    horas_anticipacion: List[float] = []
+
+    for t in universo:
+        p_nom = (t.get("profesional") or "Sin profesional").strip()
+        hora_str = t.get("hora") or "00:00"
+        try:
+            h_num = int(hora_str.split(":")[0])
+        except Exception:
+            h_num = 0
+        franja = "Mañana" if h_num < 13 else "Tarde"
+        es_aus = _es_no_show_o_cancelado_backend(t.get("estado"), t.get("aviso"))
+
+        por_prof_aus.setdefault(p_nom, {"total": 0, "aus": 0})
+        por_prof_aus[p_nom]["total"] += 1
+        por_franja_aus[franja]["total"] += 1
+        if es_aus:
+            por_prof_aus[p_nom]["aus"] += 1
+            por_franja_aus[franja]["aus"] += 1
+            total_cancelados += 1
+
+            cancel_dt = _parsear_iso_dt(t.get("cancelado_en"))
+            cita_dt = _parsear_iso_dt(f"{t.get('fecha') or ''}T{hora_str[:5] or '00:00'}:00")
+            if cancel_dt and cita_dt and cita_dt > cancel_dt:
+                horas_anticipacion.append((cita_dt - cancel_dt).total_seconds() / 3600.0)
+
+    promedio_anticipacion_horas = (
+        sum(horas_anticipacion) / len(horas_anticipacion) if horas_anticipacion else None
+    )
+
+    ahora_dt = datetime.now(timezone.utc)
+    impagos = [t for t in base if t.get("estado") in {"Falta pagar", "Completar pago"}]
+    saldo_impagos = sum(float(t.get("valor") or 0) for t in impagos)
+    cuotas_tratamiento = [
+        t
+        for t in impagos
+        if re.search(
+            r"cuota|ortodoncia|implante|protesis|prótesis|tratamiento",
+            t.get("prestacion") or "",
+            re.IGNORECASE,
+        )
+    ]
+    buckets = {"d0_7": 0.0, "d8_30": 0.0, "d31_60": 0.0, "d60mas": 0.0}
+    for t in impagos:
+        monto = float(t.get("valor") or 0)
+        ref_dt = _parsear_iso_dt(t.get("recordatorio_no_pago_desde")) or _parsear_iso_dt(
+            t.get("creado_en")
+        )
+        dias = max(0, int((ahora_dt - ref_dt).total_seconds() // 86400)) if ref_dt else 0
+        if dias <= 7:
+            buckets["d0_7"] += monto
+        elif dias <= 30:
+            buckets["d8_30"] += monto
+        elif dias <= 60:
+            buckets["d31_60"] += monto
+        else:
+            buckets["d60mas"] += monto
+
+    primer_turno: Dict[str, str] = {}
+    for t in todos:
+        dni = _normalizar_dni(t.get("dni"))
+        clave = dni or (t.get("nombre") or "").strip().lower()
+        if not clave:
+            continue
+        f = t.get("fecha") or ""
+        if clave not in primer_turno or f < primer_turno[clave]:
+            primer_turno[clave] = f
+
+    nuevos = 0
+    recurrentes = 0
+    for t in universo:
+        dni = _normalizar_dni(t.get("dni"))
+        clave = dni or (t.get("nombre") or "").strip().lower()
+        if clave and primer_turno.get(clave) == (t.get("fecha") or ""):
+            nuevos += 1
+        else:
+            recurrentes += 1
+
+    confirmados = [t for t in universo if _clasificar_aviso_backend(t.get("aviso")) == "confirmado"]
+    no_confirmados = [
+        t for t in universo if _clasificar_aviso_backend(t.get("aviso")) != "confirmado"
+    ]
+
+    return {
+        "fecha_ref": hoy_str,
+        "pacientes_semana": len(pacientes_sem),
+        "pacientes_mes": len(pacientes_mes),
+        "facturacion_semana": fact_sem,
+        "facturacion_mes": fact_mes,
+        "practica_top": top_item(practicas_count),
+        "prof_top_semana": top_item(prof_sem),
+        "prof_top_mes": top_item(prof_mes),
+        "recep_top_semana": top_item(recep_sem),
+        "recep_top_mes": top_item(recep_mes),
+        "total_turnos_periodo": len(universo),
+        "total_cancelados": total_cancelados,
+        "promedio_anticipacion_horas": promedio_anticipacion_horas,
+        "por_franja_aus": por_franja_aus,
+        "por_prof_aus": por_prof_aus,
+        "saldo_impagos": saldo_impagos,
+        "cantidad_impagos": len(impagos),
+        "cuotas_cantidad": len(cuotas_tratamiento),
+        "cuotas_monto": sum(float(t.get("valor") or 0) for t in cuotas_tratamiento),
+        "buckets_deuda": buckets,
+        "nuevos": nuevos,
+        "recurrentes": recurrentes,
+        "recordatorios": {
+            "confirmados_total": len(confirmados),
+            "asistieron_confirmados": sum(
+                1 for t in confirmados if _es_asistencia_efectiva_backend(t.get("estado"))
+            ),
+            "sin_confirmar_total": len(no_confirmados),
+            "asistieron_sin_confirmar": sum(
+                1 for t in no_confirmados if _es_asistencia_efectiva_backend(t.get("estado"))
+            ),
+        },
+    }
+
+
 # --- Rutas Profesionales ---
 @app.get("/profesionales")
 def listar_profesionales(_: Dict[str, Any] = Depends(get_current_user)) -> List[Dict[str, Any]]:
@@ -935,6 +1169,10 @@ async def crear_turno(
 
     recordatorio_desde = ahora_iso if payload.estado == "Falta pagar" else None
     recordatorio_descartado = 0
+    aviso_actualizado_en = ahora_iso
+    cancelado_en = (
+        ahora_iso if _es_no_show_o_cancelado_backend(payload.estado, payload.aviso) else None
+    )
 
     with get_conn() as conn:
         if ficha_json is None:
@@ -973,9 +1211,10 @@ async def crear_turno(
                 observaciones, dni, fecha_nacimiento, edad,
                 tiene_obra_social, obra_social, plan, nro_afiliado, direccion_obra_social,
                 creado_por_id, creado_por_nombre, creado_en, editado_por_nombre, ficha_clinica,
-                recordatorio_no_pago_desde, recordatorio_no_pago_descartado
+                recordatorio_no_pago_desde, recordatorio_no_pago_descartado,
+                aviso_actualizado_en, cancelado_en
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?);
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?);
             """,
             (
                 payload.nombre.strip(),
@@ -1005,6 +1244,8 @@ async def crear_turno(
                 ficha_json,
                 recordatorio_desde,
                 recordatorio_descartado,
+                aviso_actualizado_en,
+                cancelado_en,
             ),
         )
         conn.commit()
@@ -1064,6 +1305,23 @@ async def actualizar_turno(
             recordatorio_desde = existente.get("recordatorio_no_pago_desde")
             recordatorio_descartado = int(existente.get("recordatorio_no_pago_descartado") or 0)
 
+        aviso_actualizado_en = (
+            ahora_iso
+            if (existente.get("aviso") or "") != payload.aviso
+            else existente.get("aviso_actualizado_en")
+        )
+
+        era_cancelado = _es_no_show_o_cancelado_backend(
+            existente.get("estado"), existente.get("aviso")
+        )
+        es_cancelado = _es_no_show_o_cancelado_backend(payload.estado, payload.aviso)
+        if es_cancelado:
+            cancelado_en = existente.get("cancelado_en") or ahora_iso
+        elif era_cancelado:
+            cancelado_en = None
+        else:
+            cancelado_en = existente.get("cancelado_en")
+
         conn.execute(
             """
             UPDATE turnos
@@ -1075,7 +1333,8 @@ async def actualizar_turno(
                 direccion_obra_social = ?,
                 creado_por_id = ?, creado_por_nombre = ?, editado_por_nombre = ?,
                 ficha_clinica = ?,
-                recordatorio_no_pago_desde = ?, recordatorio_no_pago_descartado = ?
+                recordatorio_no_pago_desde = ?, recordatorio_no_pago_descartado = ?,
+                aviso_actualizado_en = ?, cancelado_en = ?
             WHERE id = ?;
             """,
             (
@@ -1106,6 +1365,8 @@ async def actualizar_turno(
                 ficha_json,
                 recordatorio_desde,
                 recordatorio_descartado,
+                aviso_actualizado_en,
+                cancelado_en,
                 turno_id,
             ),
         )

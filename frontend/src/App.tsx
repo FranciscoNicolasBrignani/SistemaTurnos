@@ -125,6 +125,7 @@ export function App() {
   const [errorSync, setErrorSync] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
   const [idsOcupados, setIdsOcupados] = useState<Set<string>>(() => new Set());
+  const [syncInformesTick, setSyncInformesTick] = useState(0);
 
   const [recordatoriosLocales, setRecordatoriosLocales] = useState(() =>
     leerRecordatoriosStorage()
@@ -185,6 +186,7 @@ export function App() {
     setTurnoEditando(null);
     setClaveOriginalEdicion({ clave: '', dni: '' });
     setTurnoFicha(null);
+    setSyncInformesTick(0);
   }, []);
 
   const sincronizarTurnos = useCallback(
@@ -258,12 +260,15 @@ export function App() {
         if (!tokenActual) return;
         try {
           const msg = JSON.parse(String(ev.data || '{}')) as { evento?: string };
-          if (msg.evento === 'turnos_actualizados') void sincronizarTurnos(tokenActual);
-          else if (msg.evento === 'profesionales_actualizados') {
+          if (msg.evento === 'turnos_actualizados') {
+            void sincronizarTurnos(tokenActual);
+            setSyncInformesTick((n) => n + 1);
+          } else if (msg.evento === 'profesionales_actualizados') {
             void sincronizarProfesionales(tokenActual);
           }
         } catch {
           void sincronizarTodo(tokenActual, false);
+          setSyncInformesTick((n) => n + 1);
         }
       };
       ws.onclose = () => {
@@ -354,6 +359,7 @@ export function App() {
       }
       setTurnos((prev) => [...prev, creado]);
       setFiltros((prev) => ({ ...prev, fecha: creado.fecha }));
+      setSyncInformesTick((n) => n + 1);
       setMensajeExito('Turno agendado.');
     },
     [cerrarSesion, sesion]
@@ -428,6 +434,7 @@ export function App() {
       ]);
 
       setTurnos((prev) => prev.map((t) => mapaActualizados.get(t.id) ?? t));
+      setSyncInformesTick((n) => n + 1);
 
       if (actualizado.estado === 'Pago') {
         setRecordatoriosLocales((prev) => {
@@ -456,6 +463,7 @@ export function App() {
       try {
         await turnosService.eliminar(turno.id, sesion.token, cerrarSesion);
         setTurnos((prev) => prev.filter((t) => t.id !== turno.id));
+        setSyncInformesTick((n) => n + 1);
         setRecordatoriosLocales((prev) => {
           const next = { ...prev };
           delete next[String(turno.id)];
@@ -486,6 +494,7 @@ export function App() {
           cerrarSesion
         );
         setTurnos((prev) => prev.map((t) => (t.id === turno.id ? actualizado : t)));
+        setSyncInformesTick((n) => n + 1);
         setRecordatoriosLocales((prev) => {
           const next = { ...prev };
           delete next[String(turno.id)];
@@ -510,6 +519,7 @@ export function App() {
           cerrarSesion
         );
         setTurnos((prev) => prev.map((t) => (t.id === turnoId ? actualizado : t)));
+        setSyncInformesTick((n) => n + 1);
         setRecordatoriosLocales((prev) => {
           const k = String(turnoId);
           return prev[k] ? { ...prev, [k]: { ...prev[k], descartado: true } } : prev;
@@ -547,6 +557,7 @@ export function App() {
       }
 
       await sincronizarTurnos(sesion.token);
+      setSyncInformesTick((n) => n + 1);
       setTurnoFicha(null);
       setMensajeExito('Ficha odontológica guardada.');
     } catch (err) {
@@ -610,7 +621,10 @@ export function App() {
           type="button"
           className="btn-sm btn-secundario"
           disabled={cargandoDatos}
-          onClick={() => void sincronizarTodo(sesion.token, true)}
+          onClick={() => {
+            void sincronizarTodo(sesion.token, true);
+            setSyncInformesTick((n) => n + 1);
+          }}
         >
           {cargandoDatos ? 'Sincronizando...' : 'Actualizar'}
         </button>
@@ -729,7 +743,11 @@ export function App() {
 
       {esAdmin && (
         <>
-          <AdminInformesSection turnos={turnos} profesionales={profesionales} />
+          <AdminInformesSection
+            token={sesion.token}
+            profesionales={profesionales}
+            syncTick={syncInformesTick}
+          />
           <AdminUsuariosSection
             token={sesion.token}
             currentUserId={sesion.id}
