@@ -596,8 +596,8 @@ export function App() {
     : '';
   const fichaInicialModal = turnoFicha
     ? (claveFichaActual && fichasPorPaciente.get(claveFichaActual)) ||
-    turnoFicha.ficha_clinica ||
-    null
+      turnoFicha.ficha_clinica ||
+      null
     : null;
 
   return (
@@ -726,6 +726,7 @@ export function App() {
         onCerrarSesion={cerrarSesion}
         onActualizado={() => sincronizarProfesionales(sesion.token)}
       />
+
       {esAdmin && (
         <>
           <AdminInformesSection turnos={turnos} profesionales={profesionales} />
@@ -735,13 +736,6 @@ export function App() {
             onCerrarSesion={cerrarSesion}
           />
         </>
-      )}
-      {esAdmin && (
-        <AdminUsuariosSection
-          token={sesion.token}
-          currentUserId={sesion.id}
-          onCerrarSesion={cerrarSesion}
-        />
       )}
 
       {turnoDetalle && (
