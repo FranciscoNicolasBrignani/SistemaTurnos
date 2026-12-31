@@ -16,6 +16,10 @@
   --border: #cbd5e1;
   --radius: 10px;
   --shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 *,
@@ -26,12 +30,22 @@
   padding: 0;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
 body {
   background-color: var(--bg-page);
   color: var(--text-main);
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   line-height: 1.5;
-  padding: 2rem 1rem;
+  min-height: 100dvh;
+  padding-top: calc(1.5rem + var(--safe-top));
+  padding-right: calc(1rem + var(--safe-right));
+  padding-bottom: calc(2rem + var(--safe-bottom));
+  padding-left: calc(1rem + var(--safe-left));
+  overflow-x: clip;
 }
 
 .app-container {
@@ -82,10 +96,18 @@ a.btn_reservar {
   border-radius: 6px;
   font-weight: 600;
   transition: background-color 0.2s, transform 0.1s;
+  touch-action: manipulation;
 }
 
 a.btn_reservar:hover {
   background-color: var(--primary-hover);
+}
+
+button,
+input,
+select,
+textarea {
+  touch-action: manipulation;
 }
 
 button {
@@ -108,6 +130,9 @@ button:active:not(:disabled) {
 }
 
 .btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0.38rem 0.65rem;
   font-size: 0.8rem;
   white-space: nowrap;
@@ -516,6 +541,8 @@ button:active:not(:disabled) {
 .tabla-wrapper {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 
 .tabla-turnos {
@@ -553,13 +580,13 @@ button:active:not(:disabled) {
 }
 
 .franja-bloque .tabla-turnos th:nth-child(1),
-.franja-bloque .tabla-turnos td:nth-child(1) { width: 9%; }
+.franja-bloque .tabla-turnos td:nth-child(1) { width: 8.5%; }
 .franja-bloque .tabla-turnos th:nth-child(2),
-.franja-bloque .tabla-turnos td:nth-child(2) { width: 10%; }
+.franja-bloque .tabla-turnos td:nth-child(2) { width: 11.5%; }
 .franja-bloque .tabla-turnos th:nth-child(3),
-.franja-bloque .tabla-turnos td:nth-child(3) { width: 9%; }
+.franja-bloque .tabla-turnos td:nth-child(3) { width: 8.5%; }
 .franja-bloque .tabla-turnos th:nth-child(4),
-.franja-bloque .tabla-turnos td:nth-child(4) { width: 8%; }
+.franja-bloque .tabla-turnos td:nth-child(4) { width: 8.5%; }
 .franja-bloque .tabla-turnos th:nth-child(5),
 .franja-bloque .tabla-turnos td:nth-child(5) { width: 6.5%; }
 .franja-bloque .tabla-turnos th:nth-child(6),
@@ -569,9 +596,9 @@ button:active:not(:disabled) {
 .franja-bloque .tabla-turnos th:nth-child(8),
 .franja-bloque .tabla-turnos td:nth-child(8) { width: 8%; }
 .franja-bloque .tabla-turnos th:nth-child(9),
-.franja-bloque .tabla-turnos td:nth-child(9) { width: 8.5%; }
+.franja-bloque .tabla-turnos td:nth-child(9) { width: 8%; }
 .franja-bloque .tabla-turnos th:nth-child(10),
-.franja-bloque .tabla-turnos td:nth-child(10) { width: 11%; }
+.franja-bloque .tabla-turnos td:nth-child(10) { width: 10%; }
 .franja-bloque .tabla-turnos th:last-child,
 .franja-bloque .tabla-turnos td:last-child {
   width: auto;
@@ -1193,6 +1220,8 @@ td.celda-acciones {
   border: 1px solid #cbd5e1;
   border-radius: 12px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 
 .odontograma-fila,
@@ -1321,50 +1350,6 @@ td.celda-acciones {
 }
 
 /* ==========================================================================
-   [MODULO: core/responsive]
-   Breakpoints móviles y pantallas medianas
-   ========================================================================== */
-@media (max-width: 1180px) {
-  .tabla-wrapper {
-    overflow-x: auto;
-  }
-
-  .franja-bloque .tabla-turnos {
-    table-layout: auto;
-    min-width: 980px;
-  }
-}
-
-@media (max-width: 640px) {
-  .formulario {
-    grid-template-columns: 1fr;
-  }
-
-  .modal-contenido {
-    grid-template-columns: 1fr;
-    padding: 18px;
-    border-radius: 14px;
-  }
-
-  .modal-botones {
-    flex-direction: column-reverse;
-  }
-
-  .modal-botones button {
-    width: 100%;
-  }
-
-  .detalle-turno-item {
-    grid-template-columns: 1fr;
-    gap: 0.2rem;
-  }
-
-  .detalle-turno-item > span {
-    text-align: left;
-  }
-}
-
-/* ==========================================================================
    [MODULO: features/admin-informes]
    ========================================================================== */
 .seccion-informes {
@@ -1454,6 +1439,8 @@ td.celda-acciones {
   background-color: #ffffff;
   border: 1px solid #cbd5e1;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 
 .informes-grilla .franja-bloque h3 {
@@ -1483,56 +1470,10 @@ td.celda-acciones {
   margin-top: 0.75rem;
 }
 
-@media (max-width: 900px) {
-  .informes-grilla {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* ==========================================================================
    [MODULO: core/responsive-pro]
-   Soporte PC, tablets, Android e iPhone (Safari / Chrome)
+   PC, tablets, Android e iPhone (incluye modo tarjetas sin scroll lateral)
    ========================================================================== */
-
-:root {
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
-}
-
-html {
-  -webkit-text-size-adjust: 100%;
-  scroll-behavior: smooth;
-}
-
-body {
-  min-height: 100dvh;
-  padding-top: calc(1.5rem + var(--safe-top));
-  padding-right: calc(1rem + var(--safe-right));
-  padding-bottom: calc(2rem + var(--safe-bottom));
-  padding-left: calc(1rem + var(--safe-left));
-  overflow-x: clip;
-}
-
-button,
-a.btn_reservar,
-input,
-select,
-textarea {
-  touch-action: manipulation;
-}
-
-/* Scroll táctil suave en tablas y contenedores horizontales */
-.tabla-wrapper,
-.informes-grilla .franja-bloque,
-.odontograma-bloque,
-.odontograma-grid {
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-}
-
-/* Tablets apaisadas y laptops chicas */
 @media (max-width: 1180px) {
   .app-container {
     max-width: 100%;
@@ -1540,15 +1481,6 @@ textarea {
 
   .filtros-panel {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .tabla-wrapper {
-    overflow-x: auto;
-  }
-
-  .franja-bloque .tabla-turnos {
-    table-layout: auto;
-    min-width: 960px;
   }
 
   .seccion-profesionales .tabla-wrapper,
@@ -1562,7 +1494,6 @@ textarea {
   }
 }
 
-/* Tablets verticales (iPad / Android tablets) */
 @media (max-width: 900px) {
   h1 {
     font-size: 1.65rem;
@@ -1591,7 +1522,92 @@ textarea {
   }
 }
 
-/* Celulares (Android y iPhone) */
+/* Agenda en tarjetas verticales sin deslizar a la derecha en celulares/tablets angostas */
+@media (max-width: 768px) {
+  .franja-bloque .tabla-wrapper {
+    overflow-x: visible;
+  }
+
+  .franja-bloque .tabla-turnos,
+  .franja-bloque .tabla-turnos tbody,
+  .franja-bloque .tabla-turnos tr,
+  .franja-bloque .tabla-turnos td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    table-layout: auto;
+  }
+
+  .franja-bloque .tabla-turnos thead {
+    display: none;
+  }
+
+  .franja-bloque .tabla-turnos tr {
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 0.65rem 0.75rem;
+    margin-bottom: 0.65rem;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  }
+
+  .franja-bloque .tabla-turnos td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.32rem 0;
+    border-bottom: 1px dashed #e2e8f0;
+    text-align: right;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .franja-bloque .tabla-turnos td::before {
+    content: attr(data-label);
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #475569;
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .franja-bloque .tabla-turnos td:last-child {
+    border-bottom: none;
+    padding-top: 0.55rem;
+    margin-top: 0.2rem;
+  }
+
+  .franja-bloque .tabla-turnos td.celda-acciones {
+    display: block;
+    text-align: left;
+    width: auto;
+  }
+
+  .franja-bloque .tabla-turnos td.celda-acciones::before {
+    display: none;
+  }
+
+  .franja-bloque .celda-acciones-inner {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    gap: 0.4rem;
+    width: 100%;
+  }
+
+  .franja-bloque .celda-acciones-inner .btn-sm {
+    width: 100%;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .franja-bloque .tabla-turnos td:empty {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
   body {
     padding-top: calc(0.85rem + var(--safe-top));
@@ -1632,7 +1648,7 @@ textarea {
     gap: 0.75rem;
   }
 
-  /* Evita el auto-zoom en iPhone Safari al tocar campos */
+  /* Evita el auto-zoom en iPhone Safari al enfocar campos */
   .formulario input,
   .formulario select,
   .formulario textarea,
@@ -1668,12 +1684,6 @@ textarea {
     border-radius: 12px;
   }
 
-  .celda-acciones-inner {
-    flex-wrap: wrap;
-    gap: 0.3rem;
-  }
-
-  .celda-acciones-inner .btn-sm,
   .recordatorio-whatsapp-acciones .btn-sm {
     min-height: 36px;
     padding: 0.38rem 0.6rem;
@@ -1723,7 +1733,6 @@ textarea {
     text-align: left;
   }
 
-  /* Calendario de profesionales usable con el dedo */
   .calendario-prof-grid {
     gap: 0.22rem;
   }
@@ -1747,7 +1756,6 @@ textarea {
   }
 }
 
-/* Pantallas muy angostas (iPhone SE / Android compactos <= 380px) */
 @media (max-width: 380px) {
   .calendario-prof-celda {
     min-height: 42px;
