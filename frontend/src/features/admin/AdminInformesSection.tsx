@@ -76,8 +76,11 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
 }) => {
   const hoyISO = useMemo(() => obtenerHoyISO(), []);
   const [profesionalFiltro, setProfesionalFiltro] = useState('');
+  const [abierto, setAbierto] = useState(false);
 
   const metricas = useMemo(() => {
+    if (!abierto) return null;
+
     const semDesde = inicioSemanaISO(hoyISO);
     const mesDesde = inicioMesISO(hoyISO);
     const ahoraMs = Date.now();
@@ -104,7 +107,8 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
     const recepMes = new Map<string, number>();
 
     for (const t of enMes) {
-      const clavePac = obtenerClavePaciente(t.nombre, t.dni) || t.nombre.trim().toLowerCase();
+      const clavePac =
+        obtenerClavePaciente(t.nombre, t.dni) || t.nombre.trim().toLowerCase();
       const valor = Number(t.valor) || 0;
       const esSemana = t.fecha >= semDesde;
 
@@ -188,7 +192,9 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
     );
     const saldoImpagos = impagos.reduce((acc, t) => acc + (Number(t.valor) || 0), 0);
     const cuotasTratamiento = impagos.filter((t) =>
-      /cuota|ortodoncia|implante|protesis|prótesis|tratamiento/i.test(t.prestacion || '')
+      /cuota|ortodoncia|implante|protesis|prótesis|tratamiento/i.test(
+        t.prestacion || ''
+      )
     );
     const bucketsDeuda = { d0_7: 0, d8_30: 0, d31_60: 0, d60mas: 0 };
     for (const t of impagos) {
@@ -197,7 +203,10 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
         parsearTimestampMs(t.recordatorio_no_pago_desde) ??
         parsearTimestampMs(`${t.fecha}T${t.hora || '00:00'}:00`) ??
         ahoraMs;
-      const dias = Math.max(0, Math.floor((ahoraMs - baseMs) / (1000 * 60 * 60 * 24)));
+      const dias = Math.max(
+        0,
+        Math.floor((ahoraMs - baseMs) / (1000 * 60 * 60 * 24))
+      );
       if (dias <= 7) bucketsDeuda.d0_7 += monto;
       else if (dias <= 30) bucketsDeuda.d8_30 += monto;
       else if (dias <= 60) bucketsDeuda.d31_60 += monto;
@@ -207,7 +216,8 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
     // Pacientes nuevos vs recurrentes (primer turno histórico del paciente)
     const primerTurnoPorPaciente = new Map<string, string>();
     for (const t of turnos) {
-      const clave = obtenerClavePaciente(t.nombre, t.dni) || t.nombre.trim().toLowerCase();
+      const clave =
+        obtenerClavePaciente(t.nombre, t.dni) || t.nombre.trim().toLowerCase();
       const prev = primerTurnoPorPaciente.get(clave);
       if (!prev || t.fecha < prev) primerTurnoPorPaciente.set(clave, t.fecha);
     }
@@ -215,7 +225,8 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
     let nuevos = 0;
     let recurrentes = 0;
     for (const t of universoAus) {
-      const clave = obtenerClavePaciente(t.nombre, t.dni) || t.nombre.trim().toLowerCase();
+      const clave =
+        obtenerClavePaciente(t.nombre, t.dni) || t.nombre.trim().toLowerCase();
       if (primerTurnoPorPaciente.get(clave) === t.fecha) nuevos += 1;
       else recurrentes += 1;
     }
@@ -253,167 +264,222 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
       sinConfirmarTotal: sinConfirmar.length,
       asistieronSinConfirmar,
     };
-  }, [hoyISO, profesionalFiltro, turnos]);
+  }, [abierto, hoyISO, profesionalFiltro, turnos]);
 
   return (
     <section className="seccion-informes no-print">
       <div className="seccion-turnos-header">
         <h2>Informes ejecutivos (Administrador)</h2>
-        <select
-          aria-label="Filtrar informe por profesional"
-          value={profesionalFiltro}
-          onChange={(e) => setProfesionalFiltro(e.target.value)}
-        >
-          <option value="">Todos los profesionales</option>
-          {profesionales.map((p) => (
-            <option key={p.id} value={p.nombre}>
-              {p.nombre}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* KPIs principales: semana / mes / práctica / top profesional / top recepción */}
-      <div className="informes-kpis">
-        <div className="informe-kpi-card">
-          <span>Pacientes atendidos</span>
-          <strong>{metricas.pacientesMes} mes</strong>
-          <small>{metricas.pacientesSemana} en la semana</small>
-        </div>
-        <div className="informe-kpi-card">
-          <span>Facturación</span>
-          <strong>{formatearMoneda(metricas.facturacionMes)} mes</strong>
-          <small>{formatearMoneda(metricas.facturacionSemana)} en la semana</small>
-        </div>
-        <div className="informe-kpi-card">
-          <span>Práctica más pedida</span>
-          <strong>{metricas.practicaTop.nombre}</strong>
-          <small>{metricas.practicaTop.cantidad} solicitud(es) en el mes</small>
-        </div>
-        <div className="informe-kpi-card">
-          <span>Top profesional</span>
-          <strong>{metricas.profTopMes.nombre}</strong>
-          <small>
-            Mes: {metricas.profTopMes.cantidad} · Sem: {metricas.profTopSemana.cantidad} ({metricas.profTopSemana.nombre})
-          </small>
-        </div>
-        <div className="informe-kpi-card">
-          <span>Top recepción</span>
-          <strong>{metricas.recepTopMes.nombre}</strong>
-          <small>
-            Mes: {metricas.recepTopMes.cantidad} · Sem: {metricas.recepTopSemana.cantidad} ({metricas.recepTopSemana.nombre})
-          </small>
-        </div>
-      </div>
-
-      {/* Ausentismo, cobranzas, nuevos vs recurrentes y recordatorios */}
-      <div className="informes-grilla">
-        <div className="franja-bloque">
-          <h3>Ausentismo y cancelaciones</h3>
-          <p className="franja-subtitulo">
-            Perdidas/canceladas: <strong>{metricas.totalCancelados}</strong> (
-            {formatearPct(metricas.totalCancelados, metricas.totalTurnosPeriodo)}) ·{' '}
-            {metricas.promedioAnticipacionHoras !== null
-              ? `Anticipación prom.: ${metricas.promedioAnticipacionHoras.toFixed(1)} h`
-              : 'Anticipación: requiere timestamp cancelado_en en backend'}
-          </p>
-          <table className="tabla-turnos">
-            <thead>
-              <tr>
-                <th>Franja</th>
-                <th>Aus./Canc.</th>
-                <th>%</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metricas.porFranjaAus.map(([franja, d]) => (
-                <tr key={franja}>
-                  <td>{franja}</td>
-                  <td>{d.aus} / {d.total}</td>
-                  <td>{formatearPct(d.aus, d.total)}</td>
-                </tr>
+        <div className="informes-header-acciones">
+          {abierto && (
+            <select
+              aria-label="Filtrar informe por profesional"
+              value={profesionalFiltro}
+              onChange={(e) => setProfesionalFiltro(e.target.value)}
+            >
+              <option value="">Todos los profesionales</option>
+              {profesionales.map((p) => (
+                <option key={p.id} value={p.nombre}>
+                  {p.nombre}
+                </option>
               ))}
-            </tbody>
-          </table>
-          <table className="tabla-turnos tabla-ausentismo-prof">
-            <thead>
-              <tr>
-                <th>Profesional</th>
-                <th>Aus./Canc.</th>
-                <th>%</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metricas.porProfAus.map(([prof, d]) => (
-                <tr key={prof}>
-                  <td>{prof}</td>
-                  <td>{d.aus} / {d.total}</td>
-                  <td>{formatearPct(d.aus, d.total)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="franja-bloque">
-          <h3>Cobranzas pendientes y deuda</h3>
-          <p className="franja-subtitulo">
-            Saldo impago: <strong>{formatearMoneda(metricas.saldoImpagos)}</strong> ({metricas.cantidadImpagos} turno(s)) · Cuotas/tratamientos: {metricas.cuotasCantidad} ({formatearMoneda(metricas.cuotasMonto)})
-          </p>
-          <table className="tabla-turnos">
-            <thead>
-              <tr>
-                <th>Antigüedad</th>
-                <th>Saldo</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td>0–7 días</td><td>{formatearMoneda(metricas.bucketsDeuda.d0_7)}</td></tr>
-              <tr><td>8–30 días</td><td>{formatearMoneda(metricas.bucketsDeuda.d8_30)}</td></tr>
-              <tr><td>31–60 días</td><td>{formatearMoneda(metricas.bucketsDeuda.d31_60)}</td></tr>
-              <tr><td>+60 días</td><td>{formatearMoneda(metricas.bucketsDeuda.d60mas)}</td></tr>
-            </tbody>
-          </table>
-          <small className="franja-subtitulo">
-            Antigüedad estimada desde recordatorio o fecha de turno hasta registrar fecha de vencimiento.
-          </small>
-        </div>
-
-        <div className="franja-bloque">
-          <h3>Nuevos vs. recurrentes</h3>
-          <p className="franja-subtitulo">
-            Primeras consultas: <strong>{metricas.nuevos}</strong> (
-            {formatearPct(metricas.nuevos, metricas.nuevos + metricas.recurrentes)}) · Controles/seguimientos:{' '}
-            <strong>{metricas.recurrentes}</strong> (
-            {formatearPct(metricas.recurrentes, metricas.nuevos + metricas.recurrentes)})
-          </p>
-        </div>
-
-        <div className="franja-bloque">
-          <h3>Efectividad de recordatorios</h3>
-          <table className="tabla-turnos">
-            <thead>
-              <tr>
-                <th>Grupo</th>
-                <th>Asistencia</th>
-                <th>Efectividad</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Confirmados</td>
-                <td>{metricas.asistieronConfirmados} / {metricas.confirmadosTotal}</td>
-                <td>{formatearPct(metricas.asistieronConfirmados, metricas.confirmadosTotal)}</td>
-              </tr>
-              <tr>
-                <td>Sin confirmar</td>
-                <td>{metricas.asistieronSinConfirmar} / {metricas.sinConfirmarTotal}</td>
-                <td>{formatearPct(metricas.asistieronSinConfirmar, metricas.sinConfirmarTotal)}</td>
-              </tr>
-            </tbody>
-          </table>
+            </select>
+          )}
+          <button
+            type="button"
+            className="btn-sm btn-ver-calendario"
+            aria-expanded={abierto}
+            onClick={() => setAbierto((prev) => !prev)}
+          >
+            {abierto ? 'Ocultar informes' : 'Ver informes'}
+          </button>
         </div>
       </div>
+
+      {abierto && metricas && (
+        <>
+          {/* KPIs principales: semana / mes / práctica / top profesional / top recepción */}
+          <div className="informes-kpis">
+            <div className="informe-kpi-card">
+              <span>Pacientes atendidos</span>
+              <strong>{metricas.pacientesMes} mes</strong>
+              <small>{metricas.pacientesSemana} en la semana</small>
+            </div>
+            <div className="informe-kpi-card">
+              <span>Facturación</span>
+              <strong>{formatearMoneda(metricas.facturacionMes)} mes</strong>
+              <small>{formatearMoneda(metricas.facturacionSemana)} en la semana</small>
+            </div>
+            <div className="informe-kpi-card">
+              <span>Práctica más pedida</span>
+              <strong>{metricas.practicaTop.nombre}</strong>
+              <small>{metricas.practicaTop.cantidad} solicitud(es) en el mes</small>
+            </div>
+            <div className="informe-kpi-card">
+              <span>Top profesional</span>
+              <strong>{metricas.profTopMes.nombre}</strong>
+              <small title={metricas.profTopSemana.nombre}>
+                Mes: {metricas.profTopMes.cantidad} · Sem: {metricas.profTopSemana.cantidad} (
+                {metricas.profTopSemana.nombre})
+              </small>
+            </div>
+            <div className="informe-kpi-card">
+              <span>Top recepción</span>
+              <strong>{metricas.recepTopMes.nombre}</strong>
+              <small title={metricas.recepTopSemana.nombre}>
+                Mes: {metricas.recepTopMes.cantidad} · Sem: {metricas.recepTopSemana.cantidad} (
+                {metricas.recepTopSemana.nombre})
+              </small>
+            </div>
+          </div>
+
+          {/* Ausentismo, cobranzas, nuevos vs recurrentes y recordatorios */}
+          <div className="informes-grilla">
+            <div className="franja-bloque">
+              <h3>Ausentismo y cancelaciones</h3>
+              <p className="franja-subtitulo">
+                Perdidas/canceladas: <strong>{metricas.totalCancelados}</strong> (
+                {formatearPct(metricas.totalCancelados, metricas.totalTurnosPeriodo)}) ·{' '}
+                {metricas.promedioAnticipacionHoras !== null
+                  ? `Anticipación prom.: ${metricas.promedioAnticipacionHoras.toFixed(1)} h`
+                  : 'Anticipación: requiere timestamp cancelado_en en backend'}
+              </p>
+              <table className="tabla-turnos">
+                <thead>
+                  <tr>
+                    <th>Franja</th>
+                    <th>Aus./Canc.</th>
+                    <th>%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metricas.porFranjaAus.map(([franja, d]) => (
+                    <tr key={franja}>
+                      <td>{franja}</td>
+                      <td>
+                        {d.aus} / {d.total}
+                      </td>
+                      <td>{formatearPct(d.aus, d.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <table className="tabla-turnos tabla-ausentismo-prof">
+                <thead>
+                  <tr>
+                    <th>Profesional</th>
+                    <th>Aus./Canc.</th>
+                    <th>%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metricas.porProfAus.map(([prof, d]) => (
+                    <tr key={prof}>
+                      <td>{prof}</td>
+                      <td>
+                        {d.aus} / {d.total}
+                      </td>
+                      <td>{formatearPct(d.aus, d.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="franja-bloque">
+              <h3>Cobranzas pendientes y deuda</h3>
+              <p className="franja-subtitulo">
+                Saldo impago: <strong>{formatearMoneda(metricas.saldoImpagos)}</strong> (
+                {metricas.cantidadImpagos} turno(s)) · Cuotas/tratamientos:{' '}
+                {metricas.cuotasCantidad} ({formatearMoneda(metricas.cuotasMonto)})
+              </p>
+              <table className="tabla-turnos">
+                <thead>
+                  <tr>
+                    <th>Antigüedad</th>
+                    <th>Saldo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>0–7 días</td>
+                    <td>{formatearMoneda(metricas.bucketsDeuda.d0_7)}</td>
+                  </tr>
+                  <tr>
+                    <td>8–30 días</td>
+                    <td>{formatearMoneda(metricas.bucketsDeuda.d8_30)}</td>
+                  </tr>
+                  <tr>
+                    <td>31–60 días</td>
+                    <td>{formatearMoneda(metricas.bucketsDeuda.d31_60)}</td>
+                  </tr>
+                  <tr>
+                    <td>+60 días</td>
+                    <td>{formatearMoneda(metricas.bucketsDeuda.d60mas)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <small className="franja-subtitulo">
+                Antigüedad estimada desde recordatorio o fecha de turno hasta registrar
+                fecha de vencimiento.
+              </small>
+            </div>
+
+            <div className="franja-bloque">
+              <h3>Nuevos vs. recurrentes</h3>
+              <p className="franja-subtitulo">
+                Primeras consultas: <strong>{metricas.nuevos}</strong> (
+                {formatearPct(metricas.nuevos, metricas.nuevos + metricas.recurrentes)}) ·
+                Controles/seguimientos: <strong>{metricas.recurrentes}</strong> (
+                {formatearPct(
+                  metricas.recurrentes,
+                  metricas.nuevos + metricas.recurrentes
+                )}
+                )
+              </p>
+            </div>
+
+            <div className="franja-bloque">
+              <h3>Efectividad de recordatorios</h3>
+              <table className="tabla-turnos">
+                <thead>
+                  <tr>
+                    <th>Grupo</th>
+                    <th>Asistencia</th>
+                    <th>Efectividad</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Confirmados</td>
+                    <td>
+                      {metricas.asistieronConfirmados} / {metricas.confirmadosTotal}
+                    </td>
+                    <td>
+                      {formatearPct(
+                        metricas.asistieronConfirmados,
+                        metricas.confirmadosTotal
+                      )}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Sin confirmar</td>
+                    <td>
+                      {metricas.asistieronSinConfirmar} / {metricas.sinConfirmarTotal}
+                    </td>
+                    <td>
+                      {formatearPct(
+                        metricas.asistieronSinConfirmar,
+                        metricas.sinConfirmarTotal
+                      )}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 };
