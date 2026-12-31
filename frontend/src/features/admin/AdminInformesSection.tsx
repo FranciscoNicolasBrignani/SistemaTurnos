@@ -82,11 +82,11 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
     const mesDesde = inicioMesISO(hoyISO);
     const ahoraMs = Date.now();
 
-    const base = profesionalFiltro
-      ? turnos.filter((t) => t.profesional === profesionalFiltro)
+    const filtroProfNorm = profesionalFiltro.trim();
+    const base = filtroProfNorm
+      ? turnos.filter((t) => (t.profesional || '').trim() === filtroProfNorm)
       : turnos;
 
-    const enSemana = base.filter((t) => t.fecha >= semDesde && t.fecha <= hoyISO);
     const enMes = base.filter((t) => t.fecha >= mesDesde && t.fecha <= hoyISO);
 
     const pacientesSemana = new Set<string>();
@@ -335,7 +335,7 @@ export const AdminInformesSection: React.FC<AdminInformesSectionProps> = ({
               ))}
             </tbody>
           </table>
-          <table className="tabla-turnos" style={{ marginTop: '0.6rem' }}>
+          <table className="tabla-turnos tabla-ausentismo-prof">
             <thead>
               <tr>
                 <th>Profesional</th>
